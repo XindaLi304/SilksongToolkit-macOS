@@ -13,7 +13,7 @@ namespace SilksongTrainer.BossPractice
     [BepInPlugin(
         "local.xindali.silksongtrainer.boss-practice",
         "Silksong Trainer Boss Practice Bridge",
-        "1.1.0")]
+        "1.2.0")]
     public sealed class BossPracticeBridge : BaseUnityPlugin
     {
         private const string RequestFileName =
@@ -40,6 +40,7 @@ namespace SilksongTrainer.BossPractice
         private string _requestId;
         private string _bossName;
         private int _saveSlot;
+        private bool _useEnglish;
         private bool _loadIssued;
         private float _nextPollTime;
         private float _loadRetryTime;
@@ -94,12 +95,18 @@ namespace SilksongTrainer.BossPractice
                 _requestId = request.Id;
                 _bossName = request.Boss;
                 _saveSlot = request.SaveSlot;
+                _useEnglish = String.Equals(
+                    request.Language,
+                    "en",
+                    StringComparison.OrdinalIgnoreCase);
                 _loadIssued = false;
                 _loadRetryTime = 0f;
                 _gameplayReadySince = -1f;
                 WriteStatus(
                     "waiting",
-                    "已收到训练请求，正在载入存档并等待角色可控制。");
+                    T(
+                        "已收到训练请求，正在载入存档并等待角色可控制。",
+                        "Practice request received. Loading the save and waiting for player control."));
             }
 
             if (IsGameplayReady())
@@ -289,9 +296,11 @@ namespace SilksongTrainer.BossPractice
             _waitingForPicker = false;
             _pickerGameplayReadySince = -1f;
             ShowPicker();
-            WriteStatus(
-                "selecting",
-                "本场训练已结束；请选择下一场 Boss，或按 F7 暂时关闭菜单。");
+                WriteStatus(
+                    "selecting",
+                    T(
+                        "本场训练已结束；请选择下一场 Boss，或按 F7 暂时关闭菜单。",
+                        "This practice fight is over. Choose the next Boss, or press F7 to hide the menu."));
         }
 
         private bool TryReadRequest(out PracticeRequest request, out string error)
@@ -324,6 +333,10 @@ namespace SilksongTrainer.BossPractice
                             NumberStyles.Integer,
                             CultureInfo.InvariantCulture,
                             out request.SaveSlot);
+                    }
+                    else if (key == "language")
+                    {
+                        request.Language = value;
                     }
                 }
             }
@@ -649,15 +662,17 @@ namespace SilksongTrainer.BossPractice
                 height);
             GUILayout.BeginArea(panel, GUI.skin.window);
             GUILayout.Label(
-                "连续 Boss 训练 / Continuous Boss Practice",
+                T("连续 Boss 训练", "Continuous Boss Practice"),
                 GUI.skin.box,
                 GUILayout.Height(34f));
             GUILayout.Label(
-                "选择下一场；无需退出游戏。F7 可暂时关闭或重新打开菜单。");
+                T(
+                    "选择下一场；无需退出游戏。F7 可暂时关闭或重新打开菜单。",
+                    "Choose the next fight without quitting the game. Press F7 to hide or reopen this menu."));
 
             if (!String.IsNullOrEmpty(_bossName) &&
                 GUILayout.Button(
-                    "重新挑战 / Retry: " + _bossName,
+                    T("重新挑战：", "Retry: ") + _bossName,
                     GUILayout.Height(34f)))
             {
                 string selected = _bossName;
@@ -700,7 +715,7 @@ namespace SilksongTrainer.BossPractice
             GUILayout.EndScrollView();
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(
-                    "关闭菜单（F7）",
+                    T("关闭菜单（F7）", "Close Menu (F7)"),
                     GUILayout.Height(32f)))
             {
                 GUILayout.EndHorizontal();
@@ -709,7 +724,7 @@ namespace SilksongTrainer.BossPractice
                 return;
             }
             if (GUILayout.Button(
-                    "结束连续训练",
+                    T("结束连续训练", "End Continuous Practice"),
                     GUILayout.Height(32f)))
             {
                 GUILayout.EndHorizontal();
@@ -719,6 +734,11 @@ namespace SilksongTrainer.BossPractice
             }
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
+        }
+
+        private string T(string simplifiedChinese, string english)
+        {
+            return _useEnglish ? english : simplifiedChinese;
         }
 
         private static object GetStaticMember(Type type, string name)
@@ -832,6 +852,7 @@ namespace SilksongTrainer.BossPractice
             public string Id;
             public string Boss;
             public int SaveSlot;
+            public string Language;
         }
     }
 }

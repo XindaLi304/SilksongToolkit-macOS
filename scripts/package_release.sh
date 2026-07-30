@@ -19,6 +19,7 @@ mkdir -p "$STAGE_DIR"
 /usr/bin/ditto "$DIST_DIR/丝之歌修改器.app" "$STAGE_DIR/丝之歌修改器.app"
 cp "$ROOT_DIR/Resources/首次使用.txt" "$STAGE_DIR/"
 cp "$ROOT_DIR/README.md" "$STAGE_DIR/README.md"
+cp "$ROOT_DIR/Resources/UserGuide.md" "$STAGE_DIR/README.en.md"
 cp "$ROOT_DIR/Resources/THIRD_PARTY_NOTICES.md" "$STAGE_DIR/"
 
 rm -f "$ARCHIVE" "$ARCHIVE.sha256"

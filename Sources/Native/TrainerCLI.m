@@ -92,6 +92,18 @@ static NSString *SSFirstDifference(id left, id right, NSString *path) {
 }
 
 static BOOL SSSelfTest(NSError **error) {
+    SSSetEnglishLanguage(NO);
+    if (![SSL(@"中文", @"English") isEqualToString:@"中文"]) return NO;
+    SSSetEnglishLanguage(YES);
+    if (![SSL(@"中文", @"English") isEqualToString:@"English"]) return NO;
+    for (NSDictionary *destination in SSSafeTeleportDestinations()) {
+        if (![destination[@"titleEN"] length]) return NO;
+    }
+    for (NSDictionary *crest in SSCrestDefinitions()) {
+        if (![crest[@"titleEN"] length]) return NO;
+    }
+    SSSetEnglishLanguage(NO);
+
     NSMutableDictionary *playerData = [@{
         @"geo": @321, @"ShellShards": @77, @"health": @5,
         @"maxHealth": @5, @"maxHealthBase": @5,

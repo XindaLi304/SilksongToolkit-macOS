@@ -47,6 +47,7 @@ cp "$ROOT_DIR/.build/boss-practice-bridge/SilksongTrainerBossPractice.dll" \
    "$APP_DIR/Contents/Resources/BossPracticePayload/"
 cp "$ROOT_DIR/Resources/THIRD_PARTY_NOTICES.md" "$APP_DIR/Contents/Resources/"
 cp "$ROOT_DIR/README.md" "$APP_DIR/Contents/Resources/使用说明.md"
+cp "$ROOT_DIR/Resources/UserGuide.md" "$APP_DIR/Contents/Resources/UserGuide.md"
 cp "$ROOT_DIR/Resources/首次使用.txt" "$APP_DIR/Contents/Resources/"
 chmod +x "$APP_DIR/Contents/Resources/FlightTools/"*.sh \
          "$APP_DIR/Contents/Resources/FlightPayload/run_bepinex.sh"

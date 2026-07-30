@@ -4,6 +4,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSString * const SSErrorDomain;
 FOUNDATION_EXPORT NSString * const SSBackupDirectoryName;
+FOUNDATION_EXPORT void SSSetEnglishLanguage(BOOL useEnglish);
+FOUNDATION_EXPORT BOOL SSIsEnglishLanguage(void);
+FOUNDATION_EXPORT NSString *SSL(NSString *simplifiedChinese, NSString *english);
 
 @interface SSSaveCodec : NSObject
 

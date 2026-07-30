@@ -4,9 +4,11 @@
 
 static NSString * const SSCustomGameRootDefaultsKey = @"CustomGameRoot";
 static NSString * const SSManualSavePathDefaultsKey = @"ManualSavePath";
+static NSString * const SSUILanguageDefaultsKey = @"UILanguage";
 
 @interface SSAppDelegate : NSObject <NSApplicationDelegate>
 @property NSWindow *window;
+@property NSPopUpButton *languagePopup;
 @property NSPopUpButton *slotPopup;
 @property NSTextField *geoField;
 @property NSTextField *shardsField;
@@ -46,6 +48,7 @@ static NSString * const SSManualSavePathDefaultsKey = @"ManualSavePath";
 @property NSArray<NSDictionary *> *slots;
 @property NSDictionary *selectedSlot;
 @property NSMutableDictionary *document;
+- (NSString *)localizedTitleForDefinition:(NSDictionary *)definition;
 @end
 
 static NSTextField *SSLabel(NSString *text, CGFloat size, NSFontWeight weight) {
@@ -65,6 +68,12 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
 @implementation SSAppDelegate
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    NSString *language = [NSUserDefaults.standardUserDefaults stringForKey:SSUILanguageDefaultsKey];
+    if (language.length == 0) {
+        NSString *preferredLanguage = NSLocale.preferredLanguages.firstObject ?: @"zh-Hans";
+        language = [preferredLanguage hasPrefix:@"zh"] ? @"zh-Hans" : @"en";
+    }
+    SSSetEnglishLanguage([language isEqualToString:@"en"]);
     [self buildMenu];
     [self buildWindow];
     [self refreshSlots:nil];
@@ -79,24 +88,76 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSMenuItem *appItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:appItem];
     NSMenu *appMenu = [[NSMenu alloc] init];
-    [appMenu addItemWithTitle:@"关于丝之歌修改器" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
-    [appMenu addItemWithTitle:@"使用说明" action:@selector(showUserGuide:) keyEquivalent:@"?"];
+    [appMenu addItemWithTitle:SSL(@"关于丝之歌修改器", @"About Silksong Toolkit")
+                       action:@selector(orderFrontStandardAboutPanel:)
+                keyEquivalent:@""];
+    [appMenu addItemWithTitle:SSL(@"使用说明", @"User Guide")
+                       action:@selector(showUserGuide:)
+                keyEquivalent:@"?"];
     [appMenu addItem:[NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle:@"退出丝之歌修改器" action:@selector(terminate:) keyEquivalent:@"q"];
+    [appMenu addItemWithTitle:SSL(@"退出丝之歌修改器", @"Quit Silksong Toolkit")
+                       action:@selector(terminate:)
+                keyEquivalent:@"q"];
     appItem.submenu = appMenu;
     NSApp.mainMenu = mainMenu;
 }
 
 - (void)showUserGuide:(id)sender {
     (void)sender;
-    NSURL *guide = [NSBundle.mainBundle URLForResource:@"使用说明" withExtension:@"md"];
+    NSURL *guide = [NSBundle.mainBundle
+        URLForResource:(SSIsEnglishLanguage() ? @"UserGuide" : @"使用说明")
+         withExtension:@"md"];
     if (guide) {
         [NSWorkspace.sharedWorkspace openURL:guide];
     } else {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
-            NSLocalizedDescriptionKey: @"应用包中缺少使用说明。"
+            NSLocalizedDescriptionKey: SSL(@"应用包中缺少使用说明。", @"The user guide is missing from the app bundle.")
         }]];
     }
+}
+
+- (void)languageChanged:(NSPopUpButton *)sender {
+    NSString *requestedLanguage = sender.selectedItem.representedObject;
+    BOOL requestedEnglish = [requestedLanguage isEqualToString:@"en"];
+    if (requestedEnglish == SSIsEnglishLanguage()) return;
+
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = SSL(@"切换界面语言？", @"Switch interface language?");
+    alert.informativeText = SSL(
+        @"界面会立即重新载入。尚未点击“写入修改”的输入内容将被当前存档重新覆盖。",
+        @"The interface will reload immediately. Any input that has not been written will be replaced with the current save data.");
+    [alert addButtonWithTitle:SSL(@"切换", @"Switch")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
+    if ([alert runModal] != NSAlertFirstButtonReturn) {
+        [sender selectItemAtIndex:(SSIsEnglishLanguage() ? 1 : 0)];
+        return;
+    }
+
+    NSString *selectedPath = [((NSURL *)self.selectedSlot[@"url"]) path];
+    NSWindow *oldWindow = self.window;
+    SSSetEnglishLanguage(requestedEnglish);
+    [NSUserDefaults.standardUserDefaults setObject:(requestedEnglish ? @"en" : @"zh-Hans")
+                                            forKey:SSUILanguageDefaultsKey];
+    self.damageMultiplierInitialized = NO;
+    self.bossImageRequestGeneration++;
+    [self buildMenu];
+    [self buildWindow];
+    [self refreshSlots:nil];
+
+    if (selectedPath.length) {
+        for (NSUInteger index = 0; index < self.slots.count; index++) {
+            NSURL *slotURL = self.slots[index][@"url"];
+            if ([slotURL.path isEqualToString:selectedPath]) {
+                [self.slotPopup selectItemAtIndex:(NSInteger)index];
+                self.selectedSlot = self.slots[index];
+                [self loadSelected];
+                [self updateGameState];
+                break;
+            }
+        }
+    }
+    [self.window makeKeyAndOrderFront:nil];
+    [oldWindow close];
 }
 
 - (void)buildWindow {
@@ -105,7 +166,7 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
                                                         NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
-    self.window.title = @"丝之歌修改器";
+    self.window.title = SSL(@"丝之歌修改器", @"Silksong Toolkit");
     self.window.minSize = NSMakeSize(780, 680);
     [self.window center];
 
@@ -141,17 +202,33 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     header.spacing = 14;
     NSTextField *icon = SSLabel(@"🪡", 34, NSFontWeightRegular);
     NSStackView *titles = [NSStackView stackViewWithViews:@[
-        SSLabel(@"丝之歌修改器", 28, NSFontWeightBold),
-        SSLabel(@"macOS 通用版 · 自动备份 · 修改前预览 · 无需 sudo", 13, NSFontWeightRegular)
+        SSLabel(SSL(@"丝之歌修改器", @"Silksong Toolkit"), 28, NSFontWeightBold),
+        SSLabel(SSL(@"macOS 通用版 · 自动备份 · 修改前预览 · 无需 sudo",
+                    @"Universal macOS app · Automatic backups · Preview before writing · No sudo"),
+                13,
+                NSFontWeightRegular)
     ]];
     titles.orientation = NSUserInterfaceLayoutOrientationVertical;
     titles.alignment = NSLayoutAttributeLeading;
     titles.spacing = 3;
     [header addArrangedSubview:icon];
     [header addArrangedSubview:titles];
+    [header addArrangedSubview:[NSView new]];
+    self.languagePopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [self.languagePopup addItemWithTitle:@"简体中文"];
+    self.languagePopup.lastItem.representedObject = @"zh-Hans";
+    [self.languagePopup addItemWithTitle:@"English"];
+    self.languagePopup.lastItem.representedObject = @"en";
+    [self.languagePopup selectItemAtIndex:(SSIsEnglishLanguage() ? 1 : 0)];
+    self.languagePopup.target = self;
+    self.languagePopup.action = @selector(languageChanged:);
+    self.languagePopup.toolTip = SSL(@"切换界面语言", @"Switch interface language");
+    [self.languagePopup.widthAnchor constraintEqualToConstant:126].active = YES;
+    [header addArrangedSubview:self.languagePopup];
+    [header.widthAnchor constraintEqualToAnchor:stack.widthAnchor constant:-48].active = YES;
     [stack addArrangedSubview:header];
 
-    NSBox *saveBox = [self boxWithTitle:@"本机存档"];
+    NSBox *saveBox = [self boxWithTitle:SSL(@"本机存档", @"Local Save")];
     NSStackView *saveRow = [NSStackView stackViewWithViews:@[]];
     saveRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     saveRow.spacing = 10;
@@ -161,9 +238,9 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.slotPopup.action = @selector(slotChanged:);
     [self.slotPopup.widthAnchor constraintGreaterThanOrEqualToConstant:380].active = YES;
     [saveRow addArrangedSubview:self.slotPopup];
-    [saveRow addArrangedSubview:SSButton(@"刷新", self, @selector(refreshSlots:))];
-    [saveRow addArrangedSubview:SSButton(@"手动选择存档…", self, @selector(chooseSaveFile:))];
-    [saveRow addArrangedSubview:SSButton(@"在访达中显示", self, @selector(showInFinder:))];
+    [saveRow addArrangedSubview:SSButton(SSL(@"刷新", @"Refresh"), self, @selector(refreshSlots:))];
+    [saveRow addArrangedSubview:SSButton(SSL(@"手动选择存档…", @"Choose Save File…"), self, @selector(chooseSaveFile:))];
+    [saveRow addArrangedSubview:SSButton(SSL(@"在访达中显示", @"Show in Finder"), self, @selector(showInFinder:))];
     [self setContent:saveRow forBox:saveBox];
     [stack addArrangedSubview:saveBox];
 
@@ -178,7 +255,12 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSStackView *advancedTabStack = [self featureStack];
     NSTabView *featureTabs = [[NSTabView alloc] init];
     featureTabs.translatesAutoresizingMaskIntoConstraints = NO;
-    NSArray<NSString *> *tabTitles = @[@"资源与探索", @"Boss 练习", @"运行时增强", @"高级"];
+    NSArray<NSString *> *tabTitles = @[
+        SSL(@"资源与探索", @"Resources & Exploration"),
+        SSL(@"Boss 练习", @"Boss Practice"),
+        SSL(@"运行时增强", @"Runtime Enhancements"),
+        SSL(@"高级", @"Advanced")
+    ];
     NSArray<NSStackView *> *tabStacks = @[basicTabStack, routeTabStack, runtimeTabStack, advancedTabStack];
     for (NSUInteger index = 0; index < tabTitles.count; index++) {
         NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:tabTitles[index]];
@@ -188,7 +270,7 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     }
     [featureTabs.heightAnchor constraintEqualToConstant:590].active = YES;
 
-    NSBox *valueBox = [self boxWithTitle:@"常用数值"];
+    NSBox *valueBox = [self boxWithTitle:SSL(@"常用数值", @"Common Values")];
     self.geoField = [self numberField];
     self.shardsField = [self numberField];
     self.healthField = [self numberField];
@@ -198,13 +280,13 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.damageMultiplierField = [NSTextField textFieldWithString:@"1"];
     self.damageMultiplierField.alignment = NSTextAlignmentRight;
     NSGridView *grid = [NSGridView gridViewWithViews:@[
-        @[[self fieldLabel:@"念珠" detail:@"playerData.geo"], self.geoField,
-          [self fieldLabel:@"甲壳碎片" detail:@"playerData.ShellShards"], self.shardsField],
-        @[[self fieldLabel:@"当前生命" detail:@"playerData.health"], self.healthField,
-          [self fieldLabel:@"最大生命" detail:@"maxHealth / maxHealthBase（1–999）"], self.maxHealthField],
-        @[[self fieldLabel:@"当前丝" detail:@"playerData.silk"], self.silkField,
-          [self fieldLabel:@"最大丝" detail:@"playerData.silkMax"], self.maxSilkField],
-        @[[self fieldLabel:@"攻击倍率" detail:@"运行时增强（1–100）"], self.damageMultiplierField,
+        @[[self fieldLabel:SSL(@"念珠", @"Rosaries") detail:@"playerData.geo"], self.geoField,
+          [self fieldLabel:SSL(@"甲壳碎片", @"Shell Shards") detail:@"playerData.ShellShards"], self.shardsField],
+        @[[self fieldLabel:SSL(@"当前生命", @"Current Health") detail:@"playerData.health"], self.healthField,
+          [self fieldLabel:SSL(@"最大生命", @"Maximum Health") detail:SSL(@"maxHealth / maxHealthBase（1–999）", @"maxHealth / maxHealthBase (1–999)")], self.maxHealthField],
+        @[[self fieldLabel:SSL(@"当前丝", @"Current Silk") detail:@"playerData.silk"], self.silkField,
+          [self fieldLabel:SSL(@"最大丝", @"Maximum Silk") detail:@"playerData.silkMax"], self.maxSilkField],
+        @[[self fieldLabel:SSL(@"攻击倍率", @"Damage Multiplier") detail:SSL(@"运行时增强（1–100）", @"Runtime enhancement (1–100)")], self.damageMultiplierField,
           [NSView new], [NSView new]]
     ]];
     grid.rowSpacing = 12;
@@ -213,7 +295,10 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     [grid columnAtIndex:3].width = 110;
     NSStackView *valueStack = [NSStackView stackViewWithViews:@[
         grid,
-        SSLabel(@"攻击倍率与其他数值一起点击顶部“写入修改”；1 倍会关闭攻击插件。倍率只在“攻击增强启动游戏”时生效，不写入 userN.dat。", 11, NSFontWeightRegular)
+        SSLabel(SSL(@"攻击倍率与其他数值一起点击顶部“写入修改”；1 倍会关闭攻击插件。倍率只在“攻击增强启动游戏”时生效，不写入 userN.dat。",
+                    @"Apply the damage multiplier together with other values using “Write Changes” above. A value of 1 disables the damage plugin. It only applies when launching with “Launch with Damage Boost” and is not written to userN.dat."),
+                11,
+                NSFontWeightRegular)
     ]];
     valueStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     valueStack.alignment = NSLayoutAttributeLeading;
@@ -224,78 +309,93 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSStackView *actions = [NSStackView stackViewWithViews:@[]];
     actions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     actions.spacing = 10;
-    [actions addArrangedSubview:SSButton(@"资源预设", self, @selector(maxResources:))];
-    [actions addArrangedSubview:SSButton(@"补满生命与丝", self, @selector(refillVitals:))];
-    [actions addArrangedSubview:SSButton(@"超高生命 999", self, @selector(maximumHealthPreset:))];
+    [actions addArrangedSubview:SSButton(SSL(@"资源预设", @"Resource Preset"), self, @selector(maxResources:))];
+    [actions addArrangedSubview:SSButton(SSL(@"补满生命与丝", @"Refill Health & Silk"), self, @selector(refillVitals:))];
+    [actions addArrangedSubview:SSButton(SSL(@"超高生命 999", @"Extreme Health 999"), self, @selector(maximumHealthPreset:))];
     [actions addArrangedSubview:[NSView new]];
-    self.restoreButton = SSButton(@"还原最近备份", self, @selector(restoreLatest:));
-    self.writeButton = SSButton(@"写入修改", self, @selector(applyChanges:));
+    self.restoreButton = SSButton(SSL(@"还原最近备份", @"Restore Latest Backup"), self, @selector(restoreLatest:));
+    self.writeButton = SSButton(SSL(@"写入修改", @"Write Changes"), self, @selector(applyChanges:));
     self.writeButton.keyEquivalent = @"\r";
     [actions addArrangedSubview:self.restoreButton];
     [actions addArrangedSubview:self.writeButton];
     [stack addArrangedSubview:actions];
 
-    self.statusLabel = SSLabel(@"正在查找本机存档…", 12, NSFontWeightRegular);
+    self.statusLabel = SSLabel(SSL(@"正在查找本机存档…", @"Looking for local saves…"), 12, NSFontWeightRegular);
     self.statusLabel.textColor = NSColor.secondaryLabelColor;
     self.statusLabel.selectable = YES;
     [stack addArrangedSubview:self.statusLabel];
     [stack addArrangedSubview:featureTabs];
 
-    NSBox *teleportBox = [self boxWithTitle:@"安全传送（修改下次载入位置）"];
+    NSBox *teleportBox = [self boxWithTitle:SSL(@"安全传送（修改下次载入位置）", @"Safe Teleport (Next Load Position)")];
     NSStackView *teleportStack = [NSStackView stackViewWithViews:@[]];
     teleportStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     teleportStack.alignment = NSLayoutAttributeLeading;
     teleportStack.spacing = 9;
-    [teleportStack addArrangedSubview:SSLabel(@"选择一个已核对过长椅对象的场景，把下次载入点改到该长椅；不会解锁任务或切换当前幕。", 13, NSFontWeightRegular)];
-    [teleportStack addArrangedSubview:SSLabel(@"后期地点可能造成区域剧透。预设只会写入编辑器，仍需点击上方“写入修改”。", 12, NSFontWeightRegular)];
+    [teleportStack addArrangedSubview:SSLabel(SSL(@"选择一个已核对过长椅对象的场景，把下次载入点改到该长椅；不会解锁任务或切换当前幕。",
+                                                   @"Choose a verified bench scene for the next load. This does not unlock quests or change the current act."),
+                                               13,
+                                               NSFontWeightRegular)];
+    [teleportStack addArrangedSubview:SSLabel(SSL(@"后期地点可能造成区域剧透。预设只会写入编辑器，仍需点击上方“写入修改”。",
+                                                   @"Late-game destinations may contain location spoilers. The preset only updates the editor until you click “Write Changes”."),
+                                               12,
+                                               NSFontWeightRegular)];
     NSStackView *teleportActions = [NSStackView stackViewWithViews:@[]];
     teleportActions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     teleportActions.spacing = 10;
     self.teleportPopup = [[NSPopUpButton alloc] init];
     [self.teleportPopup.widthAnchor constraintGreaterThanOrEqualToConstant:310].active = YES;
     for (NSDictionary *destination in SSSafeTeleportDestinations()) {
-        [self.teleportPopup addItemWithTitle:destination[@"title"]];
+        [self.teleportPopup addItemWithTitle:[self localizedTitleForDefinition:destination]];
         self.teleportPopup.lastItem.representedObject = destination[@"id"];
     }
     [teleportActions addArrangedSubview:self.teleportPopup];
-    [teleportActions addArrangedSubview:SSButton(@"填入安全传送", self, @selector(prepareSafeTeleport:))];
+    [teleportActions addArrangedSubview:SSButton(SSL(@"填入安全传送", @"Prepare Safe Teleport"), self, @selector(prepareSafeTeleport:))];
     [teleportStack addArrangedSubview:teleportActions];
     [self setContent:teleportStack forBox:teleportBox];
     [basicTabStack addArrangedSubview:teleportBox];
 
-    NSBox *abilityBox = [self boxWithTitle:@"能力解锁（修改存档）"];
+    NSBox *abilityBox = [self boxWithTitle:SSL(@"能力解锁（修改存档）", @"Ability Unlocks (Save Edit)")];
     NSStackView *abilityStack = [NSStackView stackViewWithViews:@[]];
     abilityStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     abilityStack.alignment = NSLayoutAttributeLeading;
     abilityStack.spacing = 9;
-    [abilityStack addArrangedSubview:SSLabel(@"可解锁冲刺、漂浮、蹬墙、织音针、飞针冲刺、二段跳与超级跳等移动能力。", 13, NSFontWeightRegular)];
-    [abilityStack addArrangedSubview:SSLabel(@"“移动能力 + 全部丝技”还会补齐六种丝技及对应工具记录；不会完成取得能力的剧情或任务。", 12, NSFontWeightRegular)];
+    [abilityStack addArrangedSubview:SSLabel(SSL(@"可解锁冲刺、漂浮、蹬墙、织音针、飞针冲刺、二段跳与超级跳等移动能力。",
+                                                  @"Unlock movement abilities including dash, float, wall jump, Needolin, needle dash, double jump, and super jump."),
+                                              13,
+                                              NSFontWeightRegular)];
+    [abilityStack addArrangedSubview:SSLabel(SSL(@"“移动能力 + 全部丝技”还会补齐六种丝技及对应工具记录；不会完成取得能力的剧情或任务。",
+                                                  @"“Movement + All Silk Skills” also adds all six Silk Skills and their tool records. It does not complete their story or quest events."),
+                                              12,
+                                              NSFontWeightRegular)];
     NSStackView *abilityActions = [NSStackView stackViewWithViews:@[]];
     abilityActions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     abilityActions.spacing = 10;
-    [abilityActions addArrangedSubview:SSButton(@"解锁全部移动能力", self, @selector(unlockTraversalAbilities:))];
-    [abilityActions addArrangedSubview:SSButton(@"移动能力 + 全部丝技", self, @selector(unlockAllAbilities:))];
+    [abilityActions addArrangedSubview:SSButton(SSL(@"解锁全部移动能力", @"Unlock All Movement"), self, @selector(unlockTraversalAbilities:))];
+    [abilityActions addArrangedSubview:SSButton(SSL(@"移动能力 + 全部丝技", @"Movement + All Silk Skills"), self, @selector(unlockAllAbilities:))];
     [abilityStack addArrangedSubview:abilityActions];
     [self setContent:abilityStack forBox:abilityBox];
     [basicTabStack insertArrangedSubview:abilityBox atIndex:1];
 
-    NSBox *materialBox = [self boxWithTitle:@"材料、工具与纹章（修改存档）"];
+    NSBox *materialBox = [self boxWithTitle:SSL(@"材料、工具与纹章（修改存档）", @"Materials, Tools & Crests (Save Edit)")];
     NSStackView *materialStack = [NSStackView stackViewWithViews:@[]];
     materialStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     materialStack.alignment = NSLayoutAttributeLeading;
     materialStack.spacing = 10;
-    [materialStack addArrangedSubview:SSLabel(@"修改五种常用制作/升级材料；也可独立解锁常驻工具、全部纹章与蜕形槽位。", 13, NSFontWeightRegular)];
+    [materialStack addArrangedSubview:SSLabel(SSL(@"修改五种常用制作/升级材料；也可独立解锁常驻工具、全部纹章与蜕形槽位。",
+                                                   @"Edit five common crafting and upgrade materials, or unlock permanent tools, every crest, and all Architect slots."),
+                                               13,
+                                               NSFontWeightRegular)];
     self.toolMetalField = [self numberField];
     self.materiumField = [self numberField];
     self.paleOilField = [self numberField];
     self.greatShardField = [self numberField];
     self.commonSpineField = [self numberField];
     NSGridView *materialGrid = [NSGridView gridViewWithViews:@[
-        @[[self fieldLabel:@"工具金属" detail:@"Tool Metal（0–999）"], self.toolMetalField,
-          [self fieldLabel:@"材料质" detail:@"Materium（0–999）"], self.materiumField],
-        @[[self fieldLabel:@"苍白油" detail:@"Pale_Oil（0–99）"], self.paleOilField,
-          [self fieldLabel:@"巨型碎片" detail:@"Great Shard（0–10）"], self.greatShardField],
-        @[[self fieldLabel:@"普通棘刺" detail:@"Common Spine（0–999）"], self.commonSpineField,
+        @[[self fieldLabel:SSL(@"工具金属", @"Tool Metal") detail:SSL(@"Tool Metal（0–999）", @"Tool Metal (0–999)")], self.toolMetalField,
+          [self fieldLabel:SSL(@"材料质", @"Materium") detail:SSL(@"Materium（0–999）", @"Materium (0–999)")], self.materiumField],
+        @[[self fieldLabel:SSL(@"苍白油", @"Pale Oil") detail:SSL(@"Pale_Oil（0–99）", @"Pale_Oil (0–99)")], self.paleOilField,
+          [self fieldLabel:SSL(@"巨型碎片", @"Great Shard") detail:SSL(@"Great Shard（0–10）", @"Great Shard (0–10)")], self.greatShardField],
+        @[[self fieldLabel:SSL(@"普通棘刺", @"Common Spine") detail:SSL(@"Common Spine（0–999）", @"Common Spine (0–999)")], self.commonSpineField,
           [NSView new], [NSView new]]
     ]];
     materialGrid.rowSpacing = 12;
@@ -306,23 +406,38 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSStackView *materialActions = [NSStackView stackViewWithViews:@[]];
     materialActions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     materialActions.spacing = 10;
-    [materialActions addArrangedSubview:SSButton(@"材料预设", self, @selector(maxMaterials:))];
-    [materialActions addArrangedSubview:SSButton(@"解锁常驻工具 + 补基础弹药", self, @selector(unlockPermanentTools:))];
-    [materialActions addArrangedSubview:SSButton(@"全面解锁纹章 + 全部槽位", self, @selector(unlockAllCrests:))];
+    [materialActions addArrangedSubview:SSButton(SSL(@"材料预设", @"Material Preset"), self, @selector(maxMaterials:))];
+    [materialActions addArrangedSubview:SSButton(SSL(@"解锁常驻工具 + 补基础弹药", @"Unlock Permanent Tools + Ammo"), self, @selector(unlockPermanentTools:))];
+    [materialActions addArrangedSubview:SSButton(SSL(@"全面解锁纹章 + 全部槽位", @"Unlock All Crests + Slots"), self, @selector(unlockAllCrests:))];
     [materialStack addArrangedSubview:materialActions];
     [self setContent:materialStack forBox:materialBox];
     [basicTabStack insertArrangedSubview:materialBox atIndex:1];
 
-    NSBox *bossBox = [self boxWithTitle:@"独立 Boss 训练"];
+    NSBox *bossBox = [self boxWithTitle:SSL(@"独立 Boss 训练", @"Standalone Boss Practice")];
     NSStackView *bossStack = [NSStackView stackViewWithViews:@[]];
     bossStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     bossStack.alignment = NSLayoutAttributeLeading;
     bossStack.spacing = 9;
-    [bossStack addArrangedSubview:SSLabel(@"45 场战斗可绕过幕数、任务和击败状态，自动载入所选存档后直接进入独立 Boss 实例。", 13, NSFontWeightRegular)];
-    [bossStack addArrangedSubview:SSLabel(@"胜利或死亡并安全返回后会自动弹出“下一场 Boss”菜单，不必退出游戏；支持鼠标、键盘和手柄，F7 可关闭或重新打开。训练期间屏蔽存档写入，并在每场结束后恢复原场景与角色状态。", 12, NSFontWeightRegular)];
-    [bossStack addArrangedSubview:SSLabel(@"首次使用会从 Thunderstore 下载并校验 Pantheon of Pharloom 1.3.2；连续菜单仍可选择未完成剧情或未击败的 Boss。", 12, NSFontWeightRegular)];
-    [bossStack addArrangedSubview:SSLabel(@"受召救主和质化赞戈暂时没有可验证的独立实例，只保留安全长椅导航；不会伪造任务链。", 12, NSFontWeightRegular)];
-    NSTextField *bossRecoveryLabel = SSLabel(@"若曾使用 v2.2.0 或 v2.3.0 的“近场”版本并出现无法移动或技能失效，请完全退出游戏后点击“修复旧版异常落点”。", 12, NSFontWeightSemibold);
+    [bossStack addArrangedSubview:SSLabel(SSL(@"45 场战斗可绕过幕数、任务和击败状态，自动载入所选存档后直接进入独立 Boss 实例。",
+                                              @"Forty-five fights bypass act, quest, and defeat requirements, then load the selected save directly into a standalone Boss instance."),
+                                          13,
+                                          NSFontWeightRegular)];
+    [bossStack addArrangedSubview:SSLabel(SSL(@"胜利或死亡并安全返回后会自动弹出“下一场 Boss”菜单，不必退出游戏；支持鼠标、键盘和手柄，F7 可关闭或重新打开。训练期间屏蔽存档写入，并在每场结束后恢复原场景与角色状态。",
+                                              @"After a win or death returns you safely, the next-Boss menu opens automatically—no restart required. Mouse, keyboard, and controller are supported; press F7 to hide or reopen it. Save writes are blocked during practice, and your original scene and character state are restored after each fight."),
+                                          12,
+                                          NSFontWeightRegular)];
+    [bossStack addArrangedSubview:SSLabel(SSL(@"首次使用会从 Thunderstore 下载并校验 Pantheon of Pharloom 1.3.2；连续菜单仍可选择未完成剧情或未击败的 Boss。",
+                                              @"On first use, Pantheon of Pharloom 1.3.2 is downloaded from Thunderstore and verified. The continuous menu can still select Bosses whose story or defeat state is incomplete."),
+                                          12,
+                                          NSFontWeightRegular)];
+    [bossStack addArrangedSubview:SSLabel(SSL(@"受召救主和质化赞戈暂时没有可验证的独立实例，只保留安全长椅导航；不会伪造任务链。",
+                                              @"The Summoned Saviour and Verdant Zango currently have no verified standalone instance, so only safe-bench navigation is available. Quest chains are never fabricated."),
+                                          12,
+                                          NSFontWeightRegular)];
+    NSTextField *bossRecoveryLabel = SSLabel(SSL(@"若曾使用 v2.2.0 或 v2.3.0 的“近场”版本并出现无法移动或技能失效，请完全退出游戏后点击“修复旧版异常落点”。",
+                                                  @"If a v2.2.0 or v2.3.0 “nearby spawn” build left movement or skills disabled, fully quit the game and click “Repair Legacy Spawn”."),
+                                              12,
+                                              NSFontWeightSemibold);
     bossRecoveryLabel.textColor = NSColor.systemOrangeColor;
     [bossStack addArrangedSubview:bossRecoveryLabel];
     self.bossImageCache = [[NSCache alloc] init];
@@ -332,14 +447,14 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.bossImageView.imageAlignment = NSImageAlignCenter;
     self.bossImageView.imageFrameStyle = NSImageFramePhoto;
     self.bossImageView.image = [NSImage imageWithSystemSymbolName:@"photo"
-                                         accessibilityDescription:@"Boss 图片"];
+                                         accessibilityDescription:SSL(@"Boss 图片", @"Boss image")];
     [self.bossImageView.widthAnchor constraintEqualToConstant:520].active = YES;
     [self.bossImageView.heightAnchor constraintEqualToConstant:250].active = YES;
     [bossStack addArrangedSubview:self.bossImageView];
-    self.bossImageStatusLabel = SSLabel(@"正在准备 Boss 图片…", 11, NSFontWeightRegular);
+    self.bossImageStatusLabel = SSLabel(SSL(@"正在准备 Boss 图片…", @"Preparing Boss image…"), 11, NSFontWeightRegular);
     self.bossImageStatusLabel.textColor = NSColor.secondaryLabelColor;
     [bossStack addArrangedSubview:self.bossImageStatusLabel];
-    self.bossRouteStatusLabel = SSLabel(@"正在准备 Boss 路线…", 12, NSFontWeightSemibold);
+    self.bossRouteStatusLabel = SSLabel(SSL(@"正在准备 Boss 路线…", @"Preparing Boss route…"), 12, NSFontWeightSemibold);
     self.bossRouteStatusLabel.textColor = NSColor.systemBlueColor;
     [bossStack addArrangedSubview:self.bossRouteStatusLabel];
     self.bossPracticePopup = [[NSPopUpButton alloc] init];
@@ -347,9 +462,11 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.bossPracticePopup.action = @selector(bossSelectionChanged:);
     [self.bossPracticePopup.widthAnchor constraintGreaterThanOrEqualToConstant:520].active = YES;
     for (NSDictionary *boss in SSBossPracticeDefinitions()) {
-        NSString *suffix = [boss[@"runtimeBoss"] length] ? @"" : @" · 仅导航";
-        NSString *title = [NSString stringWithFormat:@"第%@幕 · %@%@",
-                           boss[@"act"], boss[@"title"], suffix];
+        NSString *suffix = [boss[@"runtimeBoss"] length]
+            ? @""
+            : SSL(@" · 仅导航", @" · Navigation only");
+        NSString *title = [NSString stringWithFormat:SSL(@"第%@幕 · %@%@", @"Act %@ · %@%@"),
+                           boss[@"act"], [self localizedTitleForDefinition:boss], suffix];
         [self.bossPracticePopup addItemWithTitle:title];
         self.bossPracticePopup.lastItem.representedObject = boss[@"id"];
     }
@@ -358,63 +475,78 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     bossActions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     bossActions.spacing = 10;
     self.bossDirectButton =
-        SSButton(@"直达 Boss 并启动", self, @selector(prepareBossPractice:));
+        SSButton(SSL(@"直达 Boss 并启动", @"Launch Direct Boss Fight"), self, @selector(prepareBossPractice:));
     self.bossNavigationButton =
-        SSButton(@"安全长椅导航", self, @selector(prepareBossNavigation:));
+        SSButton(SSL(@"安全长椅导航", @"Safe Bench Navigation"), self, @selector(prepareBossNavigation:));
     [bossActions addArrangedSubview:self.bossDirectButton];
     [bossActions addArrangedSubview:self.bossNavigationButton];
     [bossActions addArrangedSubview:
-        SSButton(@"修复旧版异常落点", self, @selector(repairBossPracticeSpawn:))];
+        SSButton(SSL(@"修复旧版异常落点", @"Repair Legacy Spawn"), self, @selector(repairBossPracticeSpawn:))];
     [bossStack addArrangedSubview:bossActions];
     [self setContent:bossStack forBox:bossBox];
     [routeTabStack addArrangedSubview:bossBox];
     [self bossSelectionChanged:nil];
 
-    NSBox *mapBox = [self boxWithTitle:@"全游戏地图解锁（修改存档）"];
+    NSBox *mapBox = [self boxWithTitle:SSL(@"全游戏地图解锁（修改存档）", @"Full Map Unlock (Save Edit)")];
     NSStackView *mapStack = [NSStackView stackViewWithViews:@[]];
     mapStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     mapStack.alignment = NSLayoutAttributeLeading;
     mapStack.spacing = 9;
-    [mapStack addArrangedSubview:SSLabel(@"解锁全部 28 个区域地图与羽毛笔，包括后期区域；不改任务进度、场景状态或传送点。", 13, NSFontWeightRegular)];
-    [mapStack addArrangedSubview:SSLabel(@"第二个预设还会解锁商店、长椅、茧、跳蚤等图钉类别，以及全部彩色标记。两种预设都要再点击上方“写入修改”才会保存。", 12, NSFontWeightRegular)];
+    [mapStack addArrangedSubview:SSLabel(SSL(@"解锁全部 28 个区域地图与羽毛笔，包括后期区域；不改任务进度、场景状态或传送点。",
+                                             @"Unlock all 28 area maps and the quill, including late-game areas, without changing quests, scene state, or respawn points."),
+                                         13,
+                                         NSFontWeightRegular)];
+    [mapStack addArrangedSubview:SSLabel(SSL(@"第二个预设还会解锁商店、长椅、茧、跳蚤等图钉类别，以及全部彩色标记。两种预设都要再点击上方“写入修改”才会保存。",
+                                             @"The second preset also unlocks pin categories for shops, benches, cocoons, fleas, and more, plus every colored marker. Both presets require “Write Changes” to save."),
+                                         12,
+                                         NSFontWeightRegular)];
     NSStackView *mapActions = [NSStackView stackViewWithViews:@[]];
     mapActions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     mapActions.spacing = 10;
-    [mapActions addArrangedSubview:SSButton(@"解锁全部区域地图", self, @selector(unlockAllMapAreas:))];
-    [mapActions addArrangedSubview:SSButton(@"地图 + 全部图钉/标记", self, @selector(unlockAllMapMarkers:))];
+    [mapActions addArrangedSubview:SSButton(SSL(@"解锁全部区域地图", @"Unlock All Area Maps"), self, @selector(unlockAllMapAreas:))];
+    [mapActions addArrangedSubview:SSButton(SSL(@"地图 + 全部图钉/标记", @"Maps + All Pins/Markers"), self, @selector(unlockAllMapMarkers:))];
     [mapStack addArrangedSubview:mapActions];
     [self setContent:mapStack forBox:mapBox];
     [basicTabStack insertArrangedSubview:mapBox atIndex:3];
 
-    NSBox *gameBox = [self boxWithTitle:@"游戏安装位置"];
+    NSBox *gameBox = [self boxWithTitle:SSL(@"游戏安装位置", @"Game Installation")];
     NSStackView *gameStack = [NSStackView stackViewWithViews:@[]];
     gameStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     gameStack.alignment = NSLayoutAttributeLeading;
     gameStack.spacing = 9;
-    [gameStack addArrangedSubview:SSLabel(@"修改器会扫描默认目录与 Steam 的 libraryfolders.vdf；只有飞行和攻击倍率需要定位游戏，存档修改不受影响。", 13, NSFontWeightRegular)];
-    self.gamePathLabel = SSLabel(@"正在查找游戏…", 12, NSFontWeightMedium);
+    [gameStack addArrangedSubview:SSLabel(SSL(@"修改器会扫描默认目录与 Steam 的 libraryfolders.vdf；只有飞行和攻击倍率需要定位游戏，存档修改不受影响。",
+                                              @"The toolkit scans the default folder and Steam’s libraryfolders.vdf. Only flight and damage multiplier features need the game location; save editing is unaffected."),
+                                          13,
+                                          NSFontWeightRegular)];
+    self.gamePathLabel = SSLabel(SSL(@"正在查找游戏…", @"Looking for the game…"), 12, NSFontWeightMedium);
     self.gamePathLabel.textColor = NSColor.secondaryLabelColor;
     self.gamePathLabel.selectable = YES;
     [gameStack addArrangedSubview:self.gamePathLabel];
     NSStackView *gameActions = [NSStackView stackViewWithViews:@[]];
     gameActions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     gameActions.spacing = 10;
-    [gameActions addArrangedSubview:SSButton(@"选择游戏目录…", self, @selector(chooseGameDirectory:))];
-    [gameActions addArrangedSubview:SSButton(@"恢复自动查找", self, @selector(useAutomaticGameDirectory:))];
-    [gameActions addArrangedSubview:SSButton(@"在访达中显示", self, @selector(showGameInFinder:))];
+    [gameActions addArrangedSubview:SSButton(SSL(@"选择游戏目录…", @"Choose Game Folder…"), self, @selector(chooseGameDirectory:))];
+    [gameActions addArrangedSubview:SSButton(SSL(@"恢复自动查找", @"Restore Auto-Detect"), self, @selector(useAutomaticGameDirectory:))];
+    [gameActions addArrangedSubview:SSButton(SSL(@"在访达中显示", @"Show in Finder"), self, @selector(showGameInFinder:))];
     [gameStack addArrangedSubview:gameActions];
     [self setContent:gameStack forBox:gameBox];
     [runtimeTabStack addArrangedSubview:gameBox];
 
-    NSBox *damageBox = [self boxWithTitle:@"攻击增强状态"];
+    NSBox *damageBox = [self boxWithTitle:SSL(@"攻击增强状态", @"Damage Boost Status")];
     NSStackView *damageStack = [NSStackView stackViewWithViews:@[]];
     damageStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     damageStack.alignment = NSLayoutAttributeLeading;
     damageStack.spacing = 9;
-    [damageStack addArrangedSubview:SSLabel(@"攻击倍率已移到“资源与探索 → 常用数值”，与存档数值统一通过顶部“写入修改”应用。", 13, NSFontWeightRegular)];
-    [damageStack addArrangedSubview:SSLabel(@"倍率作用于针、丝技和工具，敌人伤害不变；从这里启动时只载入攻击增强，不会同时载入飞行模块。", 12, NSFontWeightRegular)];
+    [damageStack addArrangedSubview:SSLabel(SSL(@"攻击倍率已移到“资源与探索 → 常用数值”，与存档数值统一通过顶部“写入修改”应用。",
+                                                @"The damage multiplier is under “Resources & Exploration → Common Values” and is applied with save values using “Write Changes” above."),
+                                            13,
+                                            NSFontWeightRegular)];
+    [damageStack addArrangedSubview:SSLabel(SSL(@"倍率作用于针、丝技和工具，敌人伤害不变；从这里启动时只载入攻击增强，不会同时载入飞行模块。",
+                                                @"The multiplier affects needle attacks, Silk Skills, and tools; enemy damage is unchanged. Launching here loads only the damage boost, not flight."),
+                                            12,
+                                            NSFontWeightRegular)];
 
-    self.damageStatusLabel = SSLabel(@"正在检查攻击增强模块…", 12, NSFontWeightMedium);
+    self.damageStatusLabel = SSLabel(SSL(@"正在检查攻击增强模块…", @"Checking the damage boost module…"), 12, NSFontWeightMedium);
     self.damageStatusLabel.textColor = NSColor.secondaryLabelColor;
     self.damageStatusLabel.selectable = YES;
     [damageStack addArrangedSubview:self.damageStatusLabel];
@@ -422,22 +554,28 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSStackView *damageActions = [NSStackView stackViewWithViews:@[]];
     damageActions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     damageActions.spacing = 10;
-    self.launchDamageButton = SSButton(@"攻击增强启动游戏", self, @selector(launchDamage:));
+    self.launchDamageButton = SSButton(SSL(@"攻击增强启动游戏", @"Launch with Damage Boost"), self, @selector(launchDamage:));
     [damageActions addArrangedSubview:self.launchDamageButton];
-    [damageActions addArrangedSubview:SSButton(@"查看加载日志", self, @selector(showFlightLog:))];
+    [damageActions addArrangedSubview:SSButton(SSL(@"查看加载日志", @"View Loader Log"), self, @selector(showFlightLog:))];
     [damageStack addArrangedSubview:damageActions];
     [self setContent:damageStack forBox:damageBox];
     [runtimeTabStack addArrangedSubview:damageBox];
 
-    NSBox *flightBox = [self boxWithTitle:@"飞行 / 穿墙模式（不修改存档）"];
+    NSBox *flightBox = [self boxWithTitle:SSL(@"飞行 / 穿墙模式（不修改存档）", @"Flight / Noclip Mode (No Save Edit)")];
     NSStackView *flightStack = [NSStackView stackViewWithViews:@[]];
     flightStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     flightStack.alignment = NSLayoutAttributeLeading;
     flightStack.spacing = 9;
-    [flightStack addArrangedSubview:SSLabel(@"飞行模式通过 BepInEx 在游戏运行时控制角色物理。键盘按 F6 切换，方向键 / WASD 移动，按住冲刺键加速。", 13, NSFontWeightRegular)];
-    [flightStack addArrangedSubview:SSLabel(@"手柄：同时按住“上 + 跳跃”2 秒开启；按住“跳跃”2 秒关闭。从这里启动时只载入飞行，不会同时载入攻击增强。", 12, NSFontWeightRegular)];
+    [flightStack addArrangedSubview:SSLabel(SSL(@"飞行模式通过 BepInEx 在游戏运行时控制角色物理。键盘按 F6 切换，方向键 / WASD 移动，按住冲刺键加速。",
+                                                @"Flight mode uses BepInEx to control character physics at runtime. Press F6 to toggle, move with the arrow keys or WASD, and hold Dash to accelerate."),
+                                            13,
+                                            NSFontWeightRegular)];
+    [flightStack addArrangedSubview:SSLabel(SSL(@"手柄：同时按住“上 + 跳跃”2 秒开启；按住“跳跃”2 秒关闭。从这里启动时只载入飞行，不会同时载入攻击增强。",
+                                                @"Controller: hold Up + Jump for 2 seconds to enable; hold Jump for 2 seconds to disable. Launching here loads only flight, not the damage boost."),
+                                            12,
+                                            NSFontWeightRegular)];
 
-    self.flightStatusLabel = SSLabel(@"正在检查游戏与飞行模块…", 12, NSFontWeightMedium);
+    self.flightStatusLabel = SSLabel(SSL(@"正在检查游戏与飞行模块…", @"Checking the game and flight module…"), 12, NSFontWeightMedium);
     self.flightStatusLabel.textColor = NSColor.secondaryLabelColor;
     self.flightStatusLabel.selectable = YES;
     [flightStack addArrangedSubview:self.flightStatusLabel];
@@ -445,18 +583,18 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSStackView *flightActions = [NSStackView stackViewWithViews:@[]];
     flightActions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     flightActions.spacing = 10;
-    self.installFlightButton = SSButton(@"安装飞行模块", self, @selector(installFlight:));
-    self.launchFlightButton = SSButton(@"飞行模式启动游戏", self, @selector(launchFlight:));
-    self.uninstallFlightButton = SSButton(@"卸载飞行插件", self, @selector(uninstallFlight:));
+    self.installFlightButton = SSButton(SSL(@"安装飞行模块", @"Install Flight Module"), self, @selector(installFlight:));
+    self.launchFlightButton = SSButton(SSL(@"飞行模式启动游戏", @"Launch in Flight Mode"), self, @selector(launchFlight:));
+    self.uninstallFlightButton = SSButton(SSL(@"卸载飞行插件", @"Uninstall Flight Plugin"), self, @selector(uninstallFlight:));
     [flightActions addArrangedSubview:self.installFlightButton];
     [flightActions addArrangedSubview:self.launchFlightButton];
     [flightActions addArrangedSubview:self.uninstallFlightButton];
-    [flightActions addArrangedSubview:SSButton(@"查看加载日志", self, @selector(showFlightLog:))];
+    [flightActions addArrangedSubview:SSButton(SSL(@"查看加载日志", @"View Loader Log"), self, @selector(showFlightLog:))];
     [flightStack addArrangedSubview:flightActions];
     [self setContent:flightStack forBox:flightBox];
     [runtimeTabStack addArrangedSubview:flightBox];
 
-    NSBox *advancedBox = [self boxWithTitle:@"高级：完整 JSON（常用数值在写入时优先）"];
+    NSBox *advancedBox = [self boxWithTitle:SSL(@"高级：完整 JSON（常用数值在写入时优先）", @"Advanced: Full JSON (Common Values Take Priority)")];
     NSStackView *advancedStack = [NSStackView stackViewWithViews:@[]];
     advancedStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     advancedStack.alignment = NSLayoutAttributeTrailing;
@@ -473,11 +611,14 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     [jsonScroll.heightAnchor constraintEqualToConstant:230].active = YES;
     [jsonScroll.widthAnchor constraintGreaterThanOrEqualToConstant:650].active = YES;
     [advancedStack addArrangedSubview:jsonScroll];
-    [advancedStack addArrangedSubview:SSButton(@"校验并格式化 JSON", self, @selector(formatJSON:))];
+    [advancedStack addArrangedSubview:SSButton(SSL(@"校验并格式化 JSON", @"Validate & Format JSON"), self, @selector(formatJSON:))];
     [self setContent:advancedStack forBox:advancedBox];
     [advancedTabStack addArrangedSubview:advancedBox];
 
-    NSTextField *footer = SSLabel(@"支持 macOS 13 及以上版本。仅用于本地单机存档；每次写入都会自动备份并回读校验。", 11, NSFontWeightRegular);
+    NSTextField *footer = SSLabel(SSL(@"支持 macOS 13 及以上版本。仅用于本地单机存档；每次写入都会自动备份并回读校验。",
+                                       @"Requires macOS 13 or later. For local single-player saves only; every write is automatically backed up and verified by reading it back."),
+                                   11,
+                                   NSFontWeightRegular);
     footer.textColor = NSColor.tertiaryLabelColor;
     [stack addArrangedSubview:footer];
 
@@ -555,6 +696,13 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     return labels;
 }
 
+- (NSString *)localizedTitleForDefinition:(NSDictionary *)definition {
+    if (!SSIsEnglishLanguage()) return definition[@"title"] ?: @"";
+    NSString *english = definition[@"titleEN"];
+    if (!english.length) english = definition[@"imageTitle"];
+    return english.length ? english : (definition[@"title"] ?: @"");
+}
+
 - (BOOL)isGameRunning {
     for (NSRunningApplication *application in NSWorkspace.sharedWorkspace.runningApplications) {
         if ([application.bundleIdentifier isEqualToString:@"unity.Team-Cherry.Silksong"] ||
@@ -569,7 +717,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     BOOL busy = self.flightOperationTask && self.flightOperationTask.isRunning;
     self.warningLabel.hidden = !running;
     self.warningLabel.stringValue = running
-        ? @"⚠︎ 游戏正在运行。为避免退出或云存档覆盖修改，写入与还原已禁用。"
+        ? SSL(@"⚠︎ 游戏正在运行。为避免退出或云存档覆盖修改，写入与还原已禁用。",
+              @"⚠︎ The game is running. Writing and restoring are disabled to prevent the game or cloud saves from overwriting changes.")
         : @"";
     self.writeButton.enabled = !running && !busy && self.selectedSlot != nil;
     self.restoreButton.enabled = !running && !busy && self.selectedSlot &&
@@ -649,7 +798,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSURL *root = [self gameRootURL];
     if (!root) {
         self.gamePathLabel.stringValue =
-            @"未找到游戏。请点击“选择游戏目录…”，可选择游戏文件夹或 Hollow Knight Silksong.app。";
+            SSL(@"未找到游戏。请点击“选择游戏目录…”，可选择游戏文件夹或 Hollow Knight Silksong.app。",
+                @"Game not found. Click “Choose Game Folder…” and select the game folder or Hollow Knight Silksong.app.");
         self.gamePathLabel.textColor = NSColor.systemRedColor;
         return;
     }
@@ -660,8 +810,9 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
         ? [self normalizedGameRootURL:[NSURL fileURLWithPath:customPath isDirectory:YES]]
         : nil;
     BOOL usingCustomRoot = customRoot && [customRoot.path isEqualToString:root.path];
-    self.gamePathLabel.stringValue = [NSString stringWithFormat:@"✓ %@找到游戏 %@：%@",
-        usingCustomRoot ? @"已手动" : @"已自动",
+    self.gamePathLabel.stringValue = [NSString stringWithFormat:
+        SSL(@"✓ %@找到游戏 %@：%@", @"✓ Game %@ %@: %@"),
+        usingCustomRoot ? SSL(@"已手动", @"selected manually") : SSL(@"已自动", @"auto-detected"),
         version.length ? [NSString stringWithFormat:@"v%@", version] : @"",
         root.path];
     self.gamePathLabel.textColor = NSColor.systemGreenColor;
@@ -670,8 +821,9 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
 - (void)chooseGameDirectory:(id)sender {
     (void)sender;
     NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.title = @"选择 Hollow Knight Silksong";
-    panel.message = @"可选择 Hollow Knight Silksong.app、它所在的游戏文件夹，或 Steam 库目录。";
+    panel.title = SSL(@"选择 Hollow Knight Silksong", @"Choose Hollow Knight Silksong");
+    panel.message = SSL(@"可选择 Hollow Knight Silksong.app、它所在的游戏文件夹，或 Steam 库目录。",
+                        @"Select Hollow Knight Silksong.app, its game folder, or a Steam library folder.");
     panel.canChooseFiles = YES;
     panel.canChooseDirectories = YES;
     panel.allowsMultipleSelection = NO;
@@ -679,7 +831,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     if ([panel runModal] != NSModalResponseOK) return;
     NSURL *root = [self normalizedGameRootURL:panel.URL];
     if (!root) {
-        [self showFlightError:@"所选位置没有找到 Hollow Knight Silksong.app。"];
+        [self showFlightError:SSL(@"所选位置没有找到 Hollow Knight Silksong.app。",
+                                  @"Hollow Knight Silksong.app was not found at the selected location.")];
         return;
     }
     [NSUserDefaults.standardUserDefaults setObject:root.path forKey:SSCustomGameRootDefaultsKey];
@@ -701,7 +854,7 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     if (root) {
         [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[game]];
     } else {
-        [self showFlightError:@"尚未找到游戏安装位置。"];
+        [self showFlightError:SSL(@"尚未找到游戏安装位置。", @"The game installation has not been found.")];
     }
 }
 
@@ -771,16 +924,20 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     BOOL running = [self isGameRunning];
 
     if (!root) {
-        self.flightStatusLabel.stringValue = @"未找到游戏；请先在本页选择游戏目录。";
+        self.flightStatusLabel.stringValue = SSL(@"未找到游戏；请先在本页选择游戏目录。",
+                                                  @"Game not found. Choose the game folder on this page first.");
         self.flightStatusLabel.textColor = NSColor.systemRedColor;
     } else if (busy) {
-        self.flightStatusLabel.stringValue = @"独立运行模式正在启动或运行…";
+        self.flightStatusLabel.stringValue = SSL(@"独立运行模式正在启动或运行…",
+                                                  @"A standalone runtime mode is starting or running…");
         self.flightStatusLabel.textColor = NSColor.systemOrangeColor;
     } else if (installed) {
-        self.flightStatusLabel.stringValue = @"✓ 飞行模块已安装。请从这里启动游戏，Steam 的普通启动仍是原版模式。";
+        self.flightStatusLabel.stringValue = SSL(@"✓ 飞行模块已安装。请从这里启动游戏，Steam 的普通启动仍是原版模式。",
+                                                  @"✓ The flight module is installed. Launch from here; a normal Steam launch remains unmodified.");
         self.flightStatusLabel.textColor = NSColor.systemGreenColor;
     } else {
-        self.flightStatusLabel.stringValue = @"飞行模块尚未安装；安装不会改动 userN.dat 存档。";
+        self.flightStatusLabel.stringValue = SSL(@"飞行模块尚未安装；安装不会改动 userN.dat 存档。",
+                                                  @"The flight module is not installed. Installing it does not edit userN.dat.");
         self.flightStatusLabel.textColor = NSColor.secondaryLabelColor;
     }
 
@@ -802,18 +959,22 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     }
 
     if (!root) {
-        self.damageStatusLabel.stringValue = @"未找到游戏；请先在本页选择游戏目录。";
+        self.damageStatusLabel.stringValue = SSL(@"未找到游戏；请先在本页选择游戏目录。",
+                                                  @"Game not found. Choose the game folder on this page first.");
         self.damageStatusLabel.textColor = NSColor.systemRedColor;
     } else if (busy) {
-        self.damageStatusLabel.stringValue = @"独立运行模式正在启动或运行…";
+        self.damageStatusLabel.stringValue = SSL(@"独立运行模式正在启动或运行…",
+                                                  @"A standalone runtime mode is starting or running…");
         self.damageStatusLabel.textColor = NSColor.systemOrangeColor;
     } else if (installed) {
         self.damageStatusLabel.stringValue = [NSString stringWithFormat:
-            @"✓ 攻击增强已安装，当前为 %@ 倍。倍率在“常用数值”中修改。",
-            configured.length ? configured : @"未知"];
+            SSL(@"✓ 攻击增强已安装，当前为 %@ 倍。倍率在“常用数值”中修改。",
+                @"✓ Damage boost is installed at %@×. Change it under “Common Values”."),
+            configured.length ? configured : SSL(@"未知", @"unknown")];
         self.damageStatusLabel.textColor = NSColor.systemGreenColor;
     } else {
-        self.damageStatusLabel.stringValue = @"当前为原版攻击力。请在“常用数值”填写倍率并点击顶部“写入修改”。";
+        self.damageStatusLabel.stringValue = SSL(@"当前为原版攻击力。请在“常用数值”填写倍率并点击顶部“写入修改”。",
+                                                  @"Original damage is active. Enter a multiplier under “Common Values” and click “Write Changes”.");
         self.damageStatusLabel.textColor = NSColor.secondaryLabelColor;
     }
 
@@ -831,7 +992,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
            completion:(void (^)(BOOL success, NSString *message))completion {
     NSURL *script = [self flightResourceURL:@"FlightTools" name:scriptName];
     if (![NSFileManager.defaultManager fileExistsAtPath:script.path]) {
-        completion(NO, [NSString stringWithFormat:@"应用资源缺失：%@", scriptName]);
+        completion(NO, [NSString stringWithFormat:SSL(@"应用资源缺失：%@", @"Missing app resource: %@"),
+                        scriptName]);
         return;
     }
 
@@ -839,6 +1001,10 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
     task.arguments = [@[script.path] arrayByAddingObjectsFromArray:arguments];
+    NSMutableDictionary<NSString *, NSString *> *environment =
+        [NSProcessInfo.processInfo.environment mutableCopy];
+    environment[@"SILKSONG_TRAINER_LANGUAGE"] = SSIsEnglishLanguage() ? @"en" : @"zh-Hans";
+    task.environment = environment;
     task.standardOutput = pipe;
     task.standardError = pipe;
     self.flightOperationTask = task;
@@ -847,7 +1013,11 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
         NSData *data = [pipe.fileHandleForReading readDataToEndOfFile];
         NSString *output = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         output = [output stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (!output.length) output = finished.terminationStatus == 0 ? @"操作完成。" : @"操作没有成功。";
+        if (!output.length) {
+            output = finished.terminationStatus == 0
+                ? SSL(@"操作完成。", @"Operation completed.")
+                : SSL(@"操作没有成功。", @"Operation failed.");
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             SSAppDelegate *strongSelf = weakSelf;
             if (!strongSelf) return;
@@ -872,7 +1042,7 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSURL *root = [self gameRootURL];
     NSURL *payload = [self flightResourceURL:@"FlightPayload" name:nil];
     if (!root || !payload) return;
-    self.flightStatusLabel.stringValue = @"正在安装飞行模块…";
+    self.flightStatusLabel.stringValue = SSL(@"正在安装飞行模块…", @"Installing the flight module…");
     __weak typeof(self) weakSelf = self;
     [self runFlightTool:@"install_flight_mod.sh" arguments:@[root.path, payload.path]
               completion:^(BOOL success, NSString *message) {
@@ -896,7 +1066,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     if (matches != 1 || !isfinite(multiplier) || multiplier < 1.0 || multiplier > 100.0) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
             NSLocalizedDescriptionKey:
-                @"“攻击倍率”必须是 1–100 之间的数字，例如 1、1.5、2 或 10。"
+                SSL(@"“攻击倍率”必须是 1–100 之间的数字，例如 1、1.5、2 或 10。",
+                    @"“Damage Multiplier” must be a number from 1 to 100, such as 1, 1.5, 2, or 10.")
         }]];
         return nil;
     }
@@ -909,7 +1080,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.damageMultiplierField.stringValue = multiplier;
     if (!root) {
         self.statusLabel.stringValue = [NSString stringWithFormat:
-            @"写入成功并已回读校验；攻击倍率为原版 1 倍。备份：%@",
+            SSL(@"写入成功并已回读校验；攻击倍率为原版 1 倍。备份：%@",
+                @"Changes written and verified; original 1× damage is active. Backup: %@"),
             backup.lastPathComponent];
         [self updateGameState];
         return;
@@ -921,14 +1093,17 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSArray<NSString *> *arguments;
     if (restoreOriginalDamage) {
         arguments = @[root.path];
-        self.damageStatusLabel.stringValue = @"存档已写入，正在恢复原版攻击力…";
+        self.damageStatusLabel.stringValue = SSL(@"存档已写入，正在恢复原版攻击力…",
+                                                  @"Save written; restoring original damage…");
     } else {
         NSURL *payload = [self flightResourceURL:@"FlightPayload" name:nil];
         arguments = @[root.path, payload.path, multiplier];
-        self.damageStatusLabel.stringValue = @"存档已写入，正在安装攻击增强并应用倍率…";
+        self.damageStatusLabel.stringValue = SSL(@"存档已写入，正在安装攻击增强并应用倍率…",
+                                                  @"Save written; installing the damage boost and applying the multiplier…");
     }
     self.statusLabel.stringValue = [NSString stringWithFormat:
-        @"存档已写入并备份为 %@；正在统一应用攻击倍率…",
+        SSL(@"存档已写入并备份为 %@；正在统一应用攻击倍率…",
+            @"Save written and backed up as %@; applying the damage multiplier…"),
         backup.lastPathComponent];
     self.writeButton.enabled = NO;
     self.restoreButton.enabled = NO;
@@ -939,11 +1114,13 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
         if (!strongSelf) return;
         if (success) {
             strongSelf.statusLabel.stringValue = [NSString stringWithFormat:
-                @"写入成功并已回读校验；攻击倍率已设为 %@ 倍。备份：%@",
+                SSL(@"写入成功并已回读校验；攻击倍率已设为 %@ 倍。备份：%@",
+                    @"Changes written and verified; damage multiplier set to %@×. Backup: %@"),
                 multiplier, backup.lastPathComponent];
         } else {
             strongSelf.statusLabel.stringValue = [NSString stringWithFormat:
-                @"存档已写入并备份，但攻击倍率应用失败：%@",
+                SSL(@"存档已写入并备份，但攻击倍率应用失败：%@",
+                    @"The save was written and backed up, but applying the damage multiplier failed: %@"),
                 backup.lastPathComponent];
             [strongSelf showFlightError:message];
         }
@@ -970,7 +1147,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
         if (error) {
             *error = [NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
                 NSLocalizedDescriptionKey:
-                    @"没有找到 Hollow Knight Silksong.app。请先在“运行时增强”页选择游戏目录。"
+                    SSL(@"没有找到 Hollow Knight Silksong.app。请先在“运行时增强”页选择游戏目录。",
+                        @"Hollow Knight Silksong.app was not found. Choose the game folder under “Runtime Enhancements” first.")
             }];
         }
         return NO;
@@ -990,12 +1168,14 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
             if (launchError || !application) {
                 [strongSelf showError:launchError ?: [NSError
                     errorWithDomain:SSErrorDomain code:0 userInfo:@{
-                        NSLocalizedDescriptionKey: @"游戏没有成功启动。练习存档已经写入，可手动启动游戏。"
+                        NSLocalizedDescriptionKey: SSL(@"游戏没有成功启动。练习存档已经写入，可手动启动游戏。",
+                                                        @"The game did not launch successfully. The practice save is ready; you can launch the game manually.")
                     }]];
                 return;
             }
             strongSelf.statusLabel.stringValue =
-                @"练习存档已写入，游戏已经启动。修改器会保留在后台，退出游戏后可还原备份。";
+                SSL(@"练习存档已写入，游戏已经启动。修改器会保留在后台，退出游戏后可还原备份。",
+                    @"The practice save is written and the game has launched. The toolkit remains in the background so you can restore the backup after quitting.");
             [strongSelf updateGameState];
             [NSApp hide:nil];
         });
@@ -1012,22 +1192,29 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     BOOL supportedMode = [mode isEqualToString:@"flight"] ||
         [mode isEqualToString:@"damage"] || [mode isEqualToString:@"boss"];
     if (!supportedMode) {
-        [self showFlightError:@"未知的运行模式。"];
+        [self showFlightError:SSL(@"未知的运行模式。", @"Unknown runtime mode.")];
         return;
     }
     BOOL installed = ([mode isEqualToString:@"flight"] && [self isFlightInstalledAtRoot:root]) ||
         ([mode isEqualToString:@"damage"] && [self isDamageInstalledAtRoot:root]) ||
         ([mode isEqualToString:@"boss"] && [self isBossPracticeInstalledAtRoot:root]);
     if (!installed) {
-        NSString *moduleName = [mode isEqualToString:@"flight"] ? @"飞行" :
-            ([mode isEqualToString:@"damage"] ? @"攻击增强" : @"Boss 训练");
-        [self showFlightError:[NSString stringWithFormat:@"请先安装%@模块。", moduleName]];
+        NSString *moduleName = [mode isEqualToString:@"flight"] ? SSL(@"飞行", @"flight") :
+            ([mode isEqualToString:@"damage"] ? SSL(@"攻击增强", @"damage boost") :
+             SSL(@"Boss 训练", @"Boss practice"));
+        [self showFlightError:[NSString stringWithFormat:SSL(@"请先安装%@模块。",
+                                                             @"Install the %@ module first."),
+                              moduleName]];
         return;
     }
 
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
     task.arguments = @[script.path, root.path, mode];
+    NSMutableDictionary<NSString *, NSString *> *environment =
+        [NSProcessInfo.processInfo.environment mutableCopy];
+    environment[@"SILKSONG_TRAINER_LANGUAGE"] = SSIsEnglishLanguage() ? @"en" : @"zh-Hans";
+    task.environment = environment;
     task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
     task.standardError = NSFileHandle.fileHandleWithNullDevice;
     self.flightOperationTask = task;
@@ -1045,7 +1232,9 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
                                                                 error:nil];
                 detail = [detail stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
                 if (!detail.length) {
-                    detail = [NSString stringWithFormat:@"独立运行模式启动失败（退出码 %d）。可查看日志：%@",
+                    detail = [NSString stringWithFormat:
+                        SSL(@"独立运行模式启动失败（退出码 %d）。可查看日志：%@",
+                            @"Standalone runtime mode failed to launch (exit code %d). See log: %@"),
                         finished.terminationStatus, log.path];
                 }
                 [strongSelf showFlightError:detail];
@@ -1060,11 +1249,14 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
         return;
     }
     if ([mode isEqualToString:@"flight"]) {
-        self.flightStatusLabel.stringValue = @"正在启动独立飞行模式…";
+        self.flightStatusLabel.stringValue = SSL(@"正在启动独立飞行模式…",
+                                                  @"Starting standalone flight mode…");
     } else if ([mode isEqualToString:@"damage"]) {
-        self.damageStatusLabel.stringValue = @"正在启动独立攻击增强模式…";
+        self.damageStatusLabel.stringValue = SSL(@"正在启动独立攻击增强模式…",
+                                                  @"Starting standalone damage boost mode…");
     } else {
-        self.bossRouteStatusLabel.stringValue = @"正在启动独立 Boss 训练模式…";
+        self.bossRouteStatusLabel.stringValue = SSL(@"正在启动独立 Boss 训练模式…",
+                                                     @"Starting standalone Boss practice mode…");
     }
     [self updateRuntimeModuleStates];
 }
@@ -1074,10 +1266,11 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     [self updateRuntimeModuleStates];
     if ([self isGameRunning]) { [self showRunningError]; return; }
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"卸载飞行插件？";
-    alert.informativeText = @"只会删除修改器安装的飞行插件；共享的 BepInEx 运行库和配置会保留。";
-    [alert addButtonWithTitle:@"卸载"];
-    [alert addButtonWithTitle:@"取消"];
+    alert.messageText = SSL(@"卸载飞行插件？", @"Uninstall the flight plugin?");
+    alert.informativeText = SSL(@"只会删除修改器安装的飞行插件；共享的 BepInEx 运行库和配置会保留。",
+                                @"Only the flight plugin installed by this toolkit will be removed. The shared BepInEx runtime and configuration will remain.");
+    [alert addButtonWithTitle:SSL(@"卸载", @"Uninstall")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
 
     NSURL *root = [self gameRootURL];
@@ -1102,15 +1295,16 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     if (root && [NSFileManager.defaultManager fileExistsAtPath:log.path]) {
         [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[log]];
     } else {
-        [self showFlightError:@"还没有生成 BepInEx/LogOutput.log。请先安装模块并用对应的模式启动一次游戏。"];
+        [self showFlightError:SSL(@"还没有生成 BepInEx/LogOutput.log。请先安装模块并用对应的模式启动一次游戏。",
+                                  @"BepInEx/LogOutput.log has not been created yet. Install a module and launch the game once in its matching mode.")];
     }
 }
 
 - (void)showFlightError:(NSString *)message {
-    self.flightStatusLabel.stringValue = @"运行时增强模块操作失败";
-    self.damageStatusLabel.stringValue = @"运行时增强模块操作失败";
+    self.flightStatusLabel.stringValue = SSL(@"运行时增强模块操作失败", @"Runtime enhancement operation failed");
+    self.damageStatusLabel.stringValue = SSL(@"运行时增强模块操作失败", @"Runtime enhancement operation failed");
     NSError *error = [NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
-        NSLocalizedDescriptionKey: message ?: @"未知错误"
+        NSLocalizedDescriptionKey: message ?: SSL(@"未知错误", @"Unknown error")
     }];
     [[NSAlert alertWithError:error] runModal];
 }
@@ -1124,16 +1318,18 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     return @{
         @"url": url.URLByStandardizingPath,
         @"slot": @(slotNumber),
-        @"account": @"手动选择",
-        @"displayName": [NSString stringWithFormat:@"手动 · %@", url.lastPathComponent]
+        @"account": SSL(@"手动选择", @"Manual"),
+        @"displayName": [NSString stringWithFormat:SSL(@"手动 · %@", @"Manual · %@"),
+                         url.lastPathComponent]
     };
 }
 
 - (void)chooseSaveFile:(id)sender {
     (void)sender;
     NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.title = @"选择 Silksong 存档";
-    panel.message = @"请选择 user1.dat、user2.dat 等 Silksong 存档文件。";
+    panel.title = SSL(@"选择 Silksong 存档", @"Choose a Silksong Save");
+    panel.message = SSL(@"请选择 user1.dat、user2.dat 等 Silksong 存档文件。",
+                        @"Choose a Silksong save file such as user1.dat or user2.dat.");
     panel.canChooseFiles = YES;
     panel.canChooseDirectories = NO;
     panel.allowsMultipleSelection = NO;
@@ -1144,7 +1340,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSData *data = [NSData dataWithContentsOfURL:url options:0 error:&error];
     if (!data || ![SSSaveCodec decodeSaveData:data error:&error]) {
         [self showError:error ?: [NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
-            NSLocalizedDescriptionKey: @"所选文件不是受支持的 Silksong 存档。"
+            NSLocalizedDescriptionKey: SSL(@"所选文件不是受支持的 Silksong 存档。",
+                                            @"The selected file is not a supported Silksong save.")
         }]];
         return;
     }
@@ -1202,9 +1399,11 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     } else {
         self.selectedSlot = nil;
         self.slotPopup.enabled = NO;
-        [self.slotPopup addItemWithTitle:@"未找到存档（可手动选择）"];
+        [self.slotPopup addItemWithTitle:SSL(@"未找到存档（可手动选择）",
+                                             @"No save found (manual selection available)")];
         self.statusLabel.stringValue = error.localizedDescription ?:
-            @"没有自动找到存档。请点击“手动选择存档…”。";
+            SSL(@"没有自动找到存档。请点击“手动选择存档…”。",
+                @"No save was found automatically. Click “Choose Save File…”.");
     }
     [self updateGameState];
 }
@@ -1239,7 +1438,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.commonSpineField.stringValue = [NSString stringWithFormat:@"%ld",
         (long)SSCollectableAmount(self.document, @"Common Spine", 0)];
     self.jsonView.string = [SSSaveCodec prettyJSONString:self.document error:&error] ?: @"";
-    self.statusLabel.stringValue = [NSString stringWithFormat:@"已载入：%@", ((NSURL *)self.selectedSlot[@"url"]).path];
+    self.statusLabel.stringValue = [NSString stringWithFormat:SSL(@"已载入：%@", @"Loaded: %@"),
+                                    ((NSURL *)self.selectedSlot[@"url"]).path];
 }
 
 - (BOOL)validateField:(NSTextField *)field name:(NSString *)name min:(NSInteger)minimum max:(NSInteger)maximum value:(NSInteger *)value {
@@ -1247,7 +1447,10 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSInteger parsed = 0;
     if (![scanner scanInteger:&parsed] || !scanner.isAtEnd || parsed < minimum || parsed > maximum) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
-            NSLocalizedDescriptionKey: [NSString stringWithFormat:@"“%@”必须是 %ld–%ld 的整数。", name, (long)minimum, (long)maximum]
+            NSLocalizedDescriptionKey: [NSString stringWithFormat:
+                SSL(@"“%@”必须是 %ld–%ld 的整数。",
+                    @"“%@” must be an integer from %ld to %ld."),
+                name, (long)minimum, (long)maximum]
         }]];
         return NO;
     }
@@ -1265,7 +1468,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     if (damageMultiplier.doubleValue > 1.0 && !gameRoot) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
             NSLocalizedDescriptionKey:
-                @"攻击倍率大于 1 时需要先在“运行时增强”页选择游戏安装位置。"
+                SSL(@"攻击倍率大于 1 时需要先在“运行时增强”页选择游戏安装位置。",
+                    @"A damage multiplier above 1 requires a game location under “Runtime Enhancements”.")
         }]];
         return;
     }
@@ -1275,24 +1479,27 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
 
     NSInteger geo, shards, health, maxHealth, silk, maxSilk;
     NSInteger toolMetal, materium, paleOil, greatShard, commonSpine;
-    if (![self validateField:self.geoField name:@"念珠" min:0 max:999999 value:&geo] ||
-        ![self validateField:self.shardsField name:@"甲壳碎片" min:0 max:99999 value:&shards] ||
-        ![self validateField:self.maxHealthField name:@"最大生命" min:1 max:999 value:&maxHealth] ||
-        ![self validateField:self.healthField name:@"当前生命" min:0 max:maxHealth value:&health] ||
-        ![self validateField:self.maxSilkField name:@"最大丝" min:0 max:999 value:&maxSilk] ||
-        ![self validateField:self.silkField name:@"当前丝" min:0 max:maxSilk value:&silk] ||
-        ![self validateField:self.toolMetalField name:@"工具金属" min:0 max:999 value:&toolMetal] ||
-        ![self validateField:self.materiumField name:@"材料质" min:0 max:999 value:&materium] ||
-        ![self validateField:self.paleOilField name:@"苍白油" min:0 max:99 value:&paleOil] ||
-        ![self validateField:self.greatShardField name:@"巨型碎片" min:0 max:10 value:&greatShard] ||
-        ![self validateField:self.commonSpineField name:@"普通棘刺" min:0 max:999 value:&commonSpine]) return;
+    if (![self validateField:self.geoField name:SSL(@"念珠", @"Rosaries") min:0 max:999999 value:&geo] ||
+        ![self validateField:self.shardsField name:SSL(@"甲壳碎片", @"Shell Shards") min:0 max:99999 value:&shards] ||
+        ![self validateField:self.maxHealthField name:SSL(@"最大生命", @"Maximum Health") min:1 max:999 value:&maxHealth] ||
+        ![self validateField:self.healthField name:SSL(@"当前生命", @"Current Health") min:0 max:maxHealth value:&health] ||
+        ![self validateField:self.maxSilkField name:SSL(@"最大丝", @"Maximum Silk") min:0 max:999 value:&maxSilk] ||
+        ![self validateField:self.silkField name:SSL(@"当前丝", @"Current Silk") min:0 max:maxSilk value:&silk] ||
+        ![self validateField:self.toolMetalField name:SSL(@"工具金属", @"Tool Metal") min:0 max:999 value:&toolMetal] ||
+        ![self validateField:self.materiumField name:SSL(@"材料质", @"Materium") min:0 max:999 value:&materium] ||
+        ![self validateField:self.paleOilField name:SSL(@"苍白油", @"Pale Oil") min:0 max:99 value:&paleOil] ||
+        ![self validateField:self.greatShardField name:SSL(@"巨型碎片", @"Great Shard") min:0 max:10 value:&greatShard] ||
+        ![self validateField:self.commonSpineField name:SSL(@"普通棘刺", @"Common Spine") min:0 max:999 value:&commonSpine]) return;
 
     if (maxHealth > 99) {
         NSAlert *alert = [[NSAlert alloc] init];
-        alert.messageText = [NSString stringWithFormat:@"写入 %ld 点最大生命？", (long)maxHealth];
-        alert.informativeText = @"这是实验性超高生命。游戏原生 HUD 只按少量面具设计，可能出现面具重叠或动画异常；存档写入前仍会自动备份。";
-        [alert addButtonWithTitle:@"继续写入"];
-        [alert addButtonWithTitle:@"取消"];
+        alert.messageText = [NSString stringWithFormat:
+            SSL(@"写入 %ld 点最大生命？", @"Write %ld maximum health?"),
+            (long)maxHealth];
+        alert.informativeText = SSL(@"这是实验性超高生命。游戏原生 HUD 只按少量面具设计，可能出现面具重叠或动画异常；存档写入前仍会自动备份。",
+                                    @"This is an experimental high-health value. The native HUD is designed for a small number of masks and may overlap or animate incorrectly. A backup is still created before writing.");
+        [alert addButtonWithTitle:SSL(@"继续写入", @"Continue")];
+        [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
         if ([alert runModal] != NSAlertFirstButtonReturn) return;
     }
 
@@ -1324,24 +1531,27 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSDictionary *backup = [SSSaveStore backupsForSlot:self.selectedSlot].firstObject;
     if (!backup) return;
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"还原最近备份？";
-    alert.informativeText = @"当前存档会先另存一份安全副本，然后再还原。";
-    [alert addButtonWithTitle:@"还原"];
-    [alert addButtonWithTitle:@"取消"];
+    alert.messageText = SSL(@"还原最近备份？", @"Restore the latest backup?");
+    alert.informativeText = SSL(@"当前存档会先另存一份安全副本，然后再还原。",
+                                @"The current save will be copied to a safety backup before restoration.");
+    [alert addButtonWithTitle:SSL(@"还原", @"Restore")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
     NSError *error = nil;
     if (![SSSaveStore restoreBackup:backup toSlot:self.selectedSlot error:&error]) {
         [self showError:error]; return;
     }
     [self loadSelected];
-    self.statusLabel.stringValue = [NSString stringWithFormat:@"已还原：%@", ((NSURL *)backup[@"url"]).lastPathComponent];
+    self.statusLabel.stringValue = [NSString stringWithFormat:SSL(@"已还原：%@", @"Restored: %@"),
+                                    ((NSURL *)backup[@"url"]).lastPathComponent];
 }
 
 - (void)maxResources:(id)sender {
     self.geoField.stringValue = @"9999";
     self.shardsField.stringValue = @"999";
     self.silkField.stringValue = self.maxSilkField.stringValue;
-    self.statusLabel.stringValue = @"已填写资源预设；点击“写入修改”后才会保存。";
+    self.statusLabel.stringValue = SSL(@"已填写资源预设；点击“写入修改”后才会保存。",
+                                        @"Resource preset filled in; click “Write Changes” to save.");
 }
 
 - (void)maxMaterials:(id)sender {
@@ -1351,26 +1561,30 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.paleOilField.stringValue = @"9";
     self.greatShardField.stringValue = @"10";
     self.commonSpineField.stringValue = @"99";
-    self.statusLabel.stringValue = @"已填写材料预设；点击“写入修改”后才会保存。";
+    self.statusLabel.stringValue = SSL(@"已填写材料预设；点击“写入修改”后才会保存。",
+                                        @"Material preset filled in; click “Write Changes” to save.");
 }
 
 - (void)refillVitals:(id)sender {
     self.healthField.stringValue = self.maxHealthField.stringValue;
     self.silkField.stringValue = self.maxSilkField.stringValue;
-    self.statusLabel.stringValue = @"生命与丝已补满；点击“写入修改”后才会保存。";
+    self.statusLabel.stringValue = SSL(@"生命与丝已补满；点击“写入修改”后才会保存。",
+                                        @"Health and Silk refilled; click “Write Changes” to save.");
 }
 
 - (void)maximumHealthPreset:(id)sender {
     (void)sender;
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"填入 999 点最大生命？";
-    alert.informativeText = @"游戏原生上限是 10 个面具。999 属于实验性数值，可能让血量 HUD 重叠；只有点击“写入修改”后才会保存。";
-    [alert addButtonWithTitle:@"填入 999"];
-    [alert addButtonWithTitle:@"取消"];
+    alert.messageText = SSL(@"填入 999 点最大生命？", @"Set maximum health to 999?");
+    alert.informativeText = SSL(@"游戏原生上限是 10 个面具。999 属于实验性数值，可能让血量 HUD 重叠；只有点击“写入修改”后才会保存。",
+                                @"The native limit is 10 masks. A value of 999 is experimental and may overlap the health HUD. It is not saved until you click “Write Changes”.");
+    [alert addButtonWithTitle:SSL(@"填入 999", @"Set to 999")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
     self.maxHealthField.stringValue = @"999";
     self.healthField.stringValue = @"999";
-    self.statusLabel.stringValue = @"已填入 999 点最大生命与当前生命；点击“写入修改”后才会保存。";
+    self.statusLabel.stringValue = SSL(@"已填入 999 点最大生命与当前生命；点击“写入修改”后才会保存。",
+                                        @"Maximum and current health set to 999; click “Write Changes” to save.");
 }
 
 - (void)prepareSafeTeleport:(id)sender {
@@ -1378,11 +1592,13 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSString *destination = self.teleportPopup.selectedItem.representedObject;
     if (!destination.length) return;
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = [NSString stringWithFormat:@"把下次载入点设为“%@”？",
+    alert.messageText = [NSString stringWithFormat:SSL(@"把下次载入点设为“%@”？",
+                                                       @"Set the next load point to “%@”?"),
                          self.teleportPopup.titleOfSelectedItem];
-    alert.informativeText = @"只修改重生场景与长椅标记，不会自动解锁该区域的任务或剧情。载入后若位置异常，可退出游戏并还原最近备份。";
-    [alert addButtonWithTitle:@"填入传送点"];
-    [alert addButtonWithTitle:@"取消"];
+    alert.informativeText = SSL(@"只修改重生场景与长椅标记，不会自动解锁该区域的任务或剧情。载入后若位置异常，可退出游戏并还原最近备份。",
+                                @"Only the respawn scene and bench marker are changed; quests and story in that area are not unlocked. If the position is incorrect after loading, quit and restore the latest backup.");
+    [alert addButtonWithTitle:SSL(@"填入传送点", @"Prepare Teleport")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
 
     NSError *error = nil;
@@ -1396,7 +1612,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.document = document;
     self.jsonView.string = json;
     self.statusLabel.stringValue = [NSString stringWithFormat:
-        @"已把安全传送点设为“%@”；点击“写入修改”后才会保存。",
+        SSL(@"已把安全传送点设为“%@”；点击“写入修改”后才会保存。",
+            @"Safe teleport set to “%@”; click “Write Changes” to save."),
         self.teleportPopup.titleOfSelectedItem];
 }
 
@@ -1412,12 +1629,16 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
 
 - (void)prepareAbilityUnlockIncludingSilkSkills:(BOOL)includeSilkSkills {
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = includeSilkSkills ? @"解锁全部移动能力和丝技？" : @"解锁全部移动能力？";
+    alert.messageText = includeSilkSkills
+        ? SSL(@"解锁全部移动能力和丝技？", @"Unlock all movement abilities and Silk Skills?")
+        : SSL(@"解锁全部移动能力？", @"Unlock all movement abilities?");
     alert.informativeText = includeSilkSkills
-        ? @"会打开七项移动能力和六种丝技，并补齐丝技工具记录；不会完成取得它们的剧情或任务。"
-        : @"会打开七项移动能力，但不会完成取得能力的剧情或任务。";
-    [alert addButtonWithTitle:@"填入能力预设"];
-    [alert addButtonWithTitle:@"取消"];
+        ? SSL(@"会打开七项移动能力和六种丝技，并补齐丝技工具记录；不会完成取得它们的剧情或任务。",
+              @"This enables seven movement abilities and six Silk Skills, and adds their tool records. It does not complete the related story or quests.")
+        : SSL(@"会打开七项移动能力，但不会完成取得能力的剧情或任务。",
+              @"This enables seven movement abilities but does not complete the story or quests that grant them.");
+    [alert addButtonWithTitle:SSL(@"填入能力预设", @"Prepare Ability Preset")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
 
     NSError *error = nil;
@@ -1433,17 +1654,19 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.document = document;
     self.jsonView.string = json;
     self.statusLabel.stringValue = [NSString stringWithFormat:
-        @"已填入能力预设：更新 %lu 项，新增 %lu 条丝技工具记录；点击“写入修改”后才会保存。",
+        SSL(@"已填入能力预设：更新 %lu 项，新增 %lu 条丝技工具记录；点击“写入修改”后才会保存。",
+            @"Ability preset prepared: %lu fields updated and %lu Silk Skill tool records added. Click “Write Changes” to save."),
         (unsigned long)changed, (unsigned long)added];
 }
 
 - (void)unlockPermanentTools:(id)sender {
     (void)sender;
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"解锁全部常驻工具？";
-    alert.informativeText = @"会加入永久工具、解除隐藏，并把消耗型工具补到基础携带量；临时任务工具和已被升级版取代的低阶版本不会加入。";
-    [alert addButtonWithTitle:@"填入工具预设"];
-    [alert addButtonWithTitle:@"取消"];
+    alert.messageText = SSL(@"解锁全部常驻工具？", @"Unlock all permanent tools?");
+    alert.informativeText = SSL(@"会加入永久工具、解除隐藏，并把消耗型工具补到基础携带量；临时任务工具和已被升级版取代的低阶版本不会加入。",
+                                @"Permanent tools are added and unhidden, and consumable tools are refilled to their base capacity. Temporary quest tools and obsolete lower-tier versions are excluded.");
+    [alert addButtonWithTitle:SSL(@"填入工具预设", @"Prepare Tool Preset")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
 
     NSError *error = nil;
@@ -1459,17 +1682,19 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.document = document;
     self.jsonView.string = json;
     self.statusLabel.stringValue = [NSString stringWithFormat:
-        @"已填入常驻工具预设：更新 %lu 项，新增 %lu 项；点击“写入修改”后才会保存。",
+        SSL(@"已填入常驻工具预设：更新 %lu 项，新增 %lu 项；点击“写入修改”后才会保存。",
+            @"Permanent-tool preset prepared: %lu entries updated and %lu added. Click “Write Changes” to save."),
         (unsigned long)changed, (unsigned long)added];
 }
 
 - (void)unlockAllCrests:(id)sender {
     (void)sender;
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"全面解锁全部纹章和槽位？";
-    alert.informativeText = @"会解锁猎人纹章三级及全部常驻纹章，打开每个纹章的所有工具槽和蜕形纹章蓝/黄槽；不会消耗记忆挂坠、切换当前纹章或清空已装备工具。全槽位状态只能通过备份整体恢复。";
-    [alert addButtonWithTitle:@"填入全面解锁预设"];
-    [alert addButtonWithTitle:@"取消"];
+    alert.messageText = SSL(@"全面解锁全部纹章和槽位？", @"Unlock every crest and slot?");
+    alert.informativeText = SSL(@"会解锁猎人纹章三级及全部常驻纹章，打开每个纹章的所有工具槽和蜕形纹章蓝/黄槽；不会消耗记忆挂坠、切换当前纹章或清空已装备工具。全槽位状态只能通过备份整体恢复。",
+                                @"This unlocks Hunter Crest level 3 and all permanent crests, every tool slot on each crest, and the blue/yellow Architect slots. It does not consume Memory Lockets, switch the active crest, or clear equipped tools. The complete slot state can only be rolled back with a backup.");
+    [alert addButtonWithTitle:SSL(@"填入全面解锁预设", @"Prepare Full Unlock")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
 
     NSError *error = nil;
@@ -1485,7 +1710,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.document = document;
     self.jsonView.string = json;
     self.statusLabel.stringValue = [NSString stringWithFormat:
-        @"已填入纹章全面解锁预设：更新 %lu 项，新增 %lu 条纹章记录；全部槽位已开启，当前装备保持不变，点击“写入修改”后才会保存。",
+        SSL(@"已填入纹章全面解锁预设：更新 %lu 项，新增 %lu 条纹章记录；全部槽位已开启，当前装备保持不变，点击“写入修改”后才会保存。",
+            @"Full crest unlock prepared: %lu entries updated and %lu crest records added. All slots are open and current equipment is unchanged. Click “Write Changes” to save."),
         (unsigned long)changed, (unsigned long)added];
 }
 
@@ -1501,18 +1727,21 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSString *runtimeBoss = boss[@"runtimeBoss"];
     if (runtimeBoss.length) {
         return [NSString stringWithFormat:
-            @"独立战斗：%@ · 无需剧情前置 · 战后恢复原场景",
+            SSL(@"独立战斗：%@ · 无需剧情前置 · 战后恢复原场景",
+                @"Standalone fight: %@ · No story prerequisite · Original scene restored afterward"),
             runtimeBoss];
     }
     NSString *destinationID = boss[@"destination"];
     for (NSDictionary *destination in SSSafeTeleportDestinations()) {
         if ([destination[@"id"] isEqualToString:destinationID]) {
             return [NSString stringWithFormat:
-                    @"暂无独立实例：仅安全长椅导航 · %@",
-                    destination[@"title"]];
+                    SSL(@"暂无独立实例：仅安全长椅导航 · %@",
+                        @"No standalone instance: safe bench navigation only · %@"),
+                    [self localizedTitleForDefinition:destination]];
         }
     }
-    return @"暂无独立实例：仅安全长椅导航";
+    return SSL(@"暂无独立实例：仅安全长椅导航",
+               @"No standalone instance: safe bench navigation only");
 }
 
 - (void)bossSelectionChanged:(id)sender {
@@ -1527,19 +1756,23 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.bossImageRequestGeneration++;
     NSUInteger requestGeneration = self.bossImageRequestGeneration;
     NSImage *placeholder = [NSImage imageWithSystemSymbolName:@"photo"
-                                     accessibilityDescription:@"Boss 图片"];
+                                     accessibilityDescription:SSL(@"Boss 图片", @"Boss image")];
+    NSString *localizedBossTitle = [self localizedTitleForDefinition:boss];
     NSImage *cached = [self.bossImageCache objectForKey:imageTitle];
     if (cached) {
         self.bossImageView.image = cached;
         self.bossImageStatusLabel.stringValue =
-            [NSString stringWithFormat:@"%@ · 图片来源：Hollow Knight Wiki（已缓存）",
-             boss[@"title"]];
+            [NSString stringWithFormat:
+                SSL(@"%@ · 图片来源：Hollow Knight Wiki（已缓存）",
+                    @"%@ · Image: Hollow Knight Wiki (cached)"),
+             localizedBossTitle];
         return;
     }
 
     self.bossImageView.image = placeholder;
     self.bossImageStatusLabel.stringValue =
-        [NSString stringWithFormat:@"正在载入 %@ 的图片…", boss[@"title"]];
+        [NSString stringWithFormat:SSL(@"正在载入 %@ 的图片…", @"Loading image for %@…"),
+         localizedBossTitle];
 
     NSURLComponents *components = [NSURLComponents
         componentsWithString:@"https://hollowknight.wiki/mw/api.php"];
@@ -1577,8 +1810,10 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
                 SSAppDelegate *strongSelf = weakSelf;
                 if (!strongSelf || strongSelf.bossImageRequestGeneration != requestGeneration) return;
                 strongSelf.bossImageStatusLabel.stringValue =
-                    [NSString stringWithFormat:@"%@ · 暂时没有可用图片（不影响练习）",
-                     boss[@"title"]];
+                    [NSString stringWithFormat:
+                        SSL(@"%@ · 暂时没有可用图片（不影响练习）",
+                            @"%@ · No image is currently available (practice is unaffected)"),
+                     localizedBossTitle];
             });
             return;
         }
@@ -1596,12 +1831,16 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
                     [strongSelf.bossImageCache setObject:image forKey:imageTitle];
                     strongSelf.bossImageView.image = image;
                     strongSelf.bossImageStatusLabel.stringValue =
-                        [NSString stringWithFormat:@"%@ · 图片来源：Hollow Knight Wiki",
-                         boss[@"title"]];
+                        [NSString stringWithFormat:
+                            SSL(@"%@ · 图片来源：Hollow Knight Wiki",
+                                @"%@ · Image: Hollow Knight Wiki"),
+                         localizedBossTitle];
                 } else {
                     strongSelf.bossImageStatusLabel.stringValue =
-                        [NSString stringWithFormat:@"%@ · 图片载入失败（不影响练习）",
-                         boss[@"title"]];
+                        [NSString stringWithFormat:
+                            SSL(@"%@ · 图片载入失败（不影响练习）",
+                                @"%@ · Image failed to load (practice is unaffected)"),
+                         localizedBossTitle];
                 }
             });
         }];
@@ -1616,14 +1855,15 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     if ([self isGameRunning]) { [self showRunningError]; return; }
     if (!self.selectedSlot) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
-            NSLocalizedDescriptionKey: @"请先选择一个存档。"
+            NSLocalizedDescriptionKey: SSL(@"请先选择一个存档。", @"Choose a save first.")
         }]];
         return;
     }
     if (![self gameRootURL]) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
             NSLocalizedDescriptionKey:
-                @"没有找到游戏。请先在“运行时增强”页选择 Hollow Knight Silksong.app。"
+                SSL(@"没有找到游戏。请先在“运行时增强”页选择 Hollow Knight Silksong.app。",
+                    @"Game not found. Choose Hollow Knight Silksong.app under “Runtime Enhancements” first.")
         }]];
         return;
     }
@@ -1634,20 +1874,25 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     if (!runtimeBoss.length) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
             NSLocalizedDescriptionKey:
-                @"这个条目暂时没有可验证的独立战斗实例，请使用“安全长椅导航”。"
+                SSL(@"这个条目暂时没有可验证的独立战斗实例，请使用“安全长椅导航”。",
+                    @"This entry does not currently have a verified standalone fight instance. Use “Safe Bench Navigation”.")
         }]];
         return;
     }
 
     NSInteger slotNumber = [self.selectedSlot[@"slot"] integerValue];
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = [NSString stringWithFormat:@"直达“%@”？",
-                         definition[@"title"]];
+    NSString *localizedBossTitle = [self localizedTitleForDefinition:definition];
+    alert.messageText = [NSString stringWithFormat:SSL(@"直达“%@”？",
+                                                       @"Launch directly into “%@”?"),
+                         localizedBossTitle];
     alert.informativeText = slotNumber > 0
-        ? @"会先备份当前存档，再安装经过哈希校验的独立训练运行时。游戏启动后将自动载入所选槽位并进入 Boss；胜利或死亡返回后会弹出下一场菜单，可连续切换全部独立 Boss。训练期间不会保存剧情变化。"
-        : @"会先备份当前存档，再安装经过哈希校验的独立训练运行时。手动选择的文件无法确定槽位，游戏启动后请载入该存档；完成首场后会弹出下一场菜单。训练期间不会保存剧情变化。";
-    [alert addButtonWithTitle:@"备份并直达 Boss"];
-    [alert addButtonWithTitle:@"取消"];
+        ? SSL(@"会先备份当前存档，再安装经过哈希校验的独立训练运行时。游戏启动后将自动载入所选槽位并进入 Boss；胜利或死亡返回后会弹出下一场菜单，可连续切换全部独立 Boss。训练期间不会保存剧情变化。",
+              @"The current save is backed up before the hash-verified standalone practice runtime is installed. The game then loads the selected slot and enters the Boss fight. After a win or death, the next-fight menu lets you switch between all standalone Bosses. Story changes are not saved during practice.")
+        : SSL(@"会先备份当前存档，再安装经过哈希校验的独立训练运行时。手动选择的文件无法确定槽位，游戏启动后请载入该存档；完成首场后会弹出下一场菜单。训练期间不会保存剧情变化。",
+              @"The current save is backed up before the hash-verified standalone practice runtime is installed. A manually selected file has no known slot number, so load that save after the game starts. The next-fight menu opens after the first fight. Story changes are not saved during practice.");
+    [alert addButtonWithTitle:SSL(@"备份并直达 Boss", @"Back Up & Launch Boss")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
 
     NSError *error = nil;
@@ -1672,17 +1917,20 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
         ![NSFileManager.defaultManager fileExistsAtPath:bridge.path]) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
             NSLocalizedDescriptionKey:
-                @"应用内缺少 Boss 训练桥接插件，请重新安装修改器。"
+                SSL(@"应用内缺少 Boss 训练桥接插件，请重新安装修改器。",
+                    @"The Boss practice bridge plugin is missing from the app. Reinstall the toolkit.")
         }]];
         return;
     }
 
     self.statusLabel.stringValue = [NSString stringWithFormat:
-        @"已备份 %@；正在准备“%@”的独立战斗运行时…",
+        SSL(@"已备份 %@；正在准备“%@”的独立战斗运行时…",
+            @"Backed up %@; preparing the standalone runtime for “%@”…"),
         backup.lastPathComponent,
-        definition[@"title"]];
+        localizedBossTitle];
     self.bossRouteStatusLabel.stringValue =
-        @"正在下载/校验训练运行时并写入一次性启动请求…";
+        SSL(@"正在下载/校验训练运行时并写入一次性启动请求…",
+            @"Downloading/verifying the practice runtime and writing a one-time launch request…");
     __weak typeof(self) weakSelf = self;
     [self runFlightTool:@"install_boss_practice_mod.sh"
               arguments:@[
@@ -1697,16 +1945,18 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
         if (!strongSelf) return;
         if (!success) {
             strongSelf.bossRouteStatusLabel.stringValue =
-                @"独立训练模块准备失败；存档备份仍然保留。";
+                SSL(@"独立训练模块准备失败；存档备份仍然保留。",
+                    @"The standalone practice module could not be prepared; the save backup is still retained.");
             [strongSelf showFlightError:message];
             return;
         }
         strongSelf.statusLabel.stringValue = [NSString stringWithFormat:
-            @"%@ 备份：%@",
+            SSL(@"%@ 备份：%@", @"%@ Backup: %@"),
             message,
             backup.lastPathComponent];
         strongSelf.bossRouteStatusLabel.stringValue =
-            @"训练请求已就绪：首场结束后自动弹出下一场菜单；F7 可重新打开。";
+            SSL(@"训练请求已就绪：首场结束后自动弹出下一场菜单；F7 可重新打开。",
+                @"Practice request ready: the next-fight menu opens automatically after the first fight; press F7 to reopen it.");
         [strongSelf launchRuntimeMode:@"boss"];
     }];
 }
@@ -1717,14 +1967,15 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     if ([self isGameRunning]) { [self showRunningError]; return; }
     if (!self.selectedSlot) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
-            NSLocalizedDescriptionKey: @"请先选择一个存档。"
+            NSLocalizedDescriptionKey: SSL(@"请先选择一个存档。", @"Choose a save first.")
         }]];
         return;
     }
     if (![self gameRootURL]) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
             NSLocalizedDescriptionKey:
-                @"没有找到游戏。请先在“运行时增强”页选择 Hollow Knight Silksong.app。"
+                SSL(@"没有找到游戏。请先在“运行时增强”页选择 Hollow Knight Silksong.app。",
+                    @"Game not found. Choose Hollow Knight Silksong.app under “Runtime Enhancements” first.")
         }]];
         return;
     }
@@ -1733,11 +1984,14 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     if (!boss.length) return;
     NSDictionary *definition = [self selectedBossDefinition];
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = [NSString stringWithFormat:@"导航到“%@”附近？",
-                         definition[@"title"]];
-    alert.informativeText = @"会立即备份存档并写入附近已验证的 RestBench 长椅，然后启动原版游戏。这个兼容模式只负责导航，不会补齐剧情或任务前置。";
-    [alert addButtonWithTitle:@"写入导航并启动"];
-    [alert addButtonWithTitle:@"取消"];
+    NSString *localizedBossTitle = [self localizedTitleForDefinition:definition];
+    alert.messageText = [NSString stringWithFormat:SSL(@"导航到“%@”附近？",
+                                                       @"Navigate near “%@”?"),
+                         localizedBossTitle];
+    alert.informativeText = SSL(@"会立即备份存档并写入附近已验证的 RestBench 长椅，然后启动原版游戏。这个兼容模式只负责导航，不会补齐剧情或任务前置。",
+                                @"The save is backed up immediately, a verified nearby RestBench is written, and the unmodified game is launched. This compatibility mode only navigates; it does not complete story or quest prerequisites.");
+    [alert addButtonWithTitle:SSL(@"写入导航并启动", @"Write Navigation & Launch")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
 
     NSError *error = nil;
@@ -1758,8 +2012,9 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.document = document;
     self.jsonView.string = json;
     self.statusLabel.stringValue = [NSString stringWithFormat:
-        @"“%@”的安全长椅已写入，备份：%@；正在启动游戏…",
-        definition[@"title"],
+        SSL(@"“%@”的安全长椅已写入，备份：%@；正在启动游戏…",
+            @"Safe bench for “%@” written. Backup: %@; launching the game…"),
+        localizedBossTitle,
         backup.lastPathComponent];
     if (![self launchRegularGameWithError:&error]) [self showError:error];
 }
@@ -1770,23 +2025,26 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     if ([self isGameRunning]) { [self showRunningError]; return; }
     if (!self.selectedSlot) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
-            NSLocalizedDescriptionKey: @"请先选择一个存档。"
+            NSLocalizedDescriptionKey: SSL(@"请先选择一个存档。", @"Choose a save first.")
         }]];
         return;
     }
     if (![self gameRootURL]) {
         [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
             NSLocalizedDescriptionKey:
-                @"没有找到游戏。请先在“运行时增强”页选择 Hollow Knight Silksong.app。"
+                SSL(@"没有找到游戏。请先在“运行时增强”页选择 Hollow Knight Silksong.app。",
+                    @"Game not found. Choose Hollow Knight Silksong.app under “Runtime Enhancements” first.")
         }]];
         return;
     }
 
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"修复旧版 Boss 练习异常落点？";
-    alert.informativeText = @"会先备份存档，再把重生场景、标记、区域和长椅状态恢复为骸骨底镇的已验证 RestBench，并直接启动原版游戏。不会修改任务、能力或 Boss 状态。";
-    [alert addButtonWithTitle:@"修复并启动游戏"];
-    [alert addButtonWithTitle:@"取消"];
+    alert.messageText = SSL(@"修复旧版 Boss 练习异常落点？",
+                            @"Repair a legacy Boss-practice spawn?");
+    alert.informativeText = SSL(@"会先备份存档，再把重生场景、标记、区域和长椅状态恢复为骸骨底镇的已验证 RestBench，并直接启动原版游戏。不会修改任务、能力或 Boss 状态。",
+                                @"The save is backed up, then the respawn scene, marker, area, and bench state are restored to Bone Bottom’s verified RestBench before the unmodified game is launched. Quests, abilities, and Boss states are unchanged.");
+    [alert addButtonWithTitle:SSL(@"修复并启动游戏", @"Repair & Launch Game")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
 
     NSError *error = nil;
@@ -1805,7 +2063,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.document = document;
     self.jsonView.string = json;
     self.statusLabel.stringValue = [NSString stringWithFormat:
-        @"异常落点已恢复为骸骨底镇安全长椅，备份：%@；正在启动游戏…",
+        SSL(@"异常落点已恢复为骸骨底镇安全长椅，备份：%@；正在启动游戏…",
+            @"Spawn restored to the safe bench in Bone Bottom. Backup: %@; launching the game…"),
         backup.lastPathComponent];
     if (![self launchRegularGameWithError:&error]) [self showError:error];
 }
@@ -1823,13 +2082,15 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
 - (void)prepareMapUnlockIncludingPinsAndMarkers:(BOOL)includePinsAndMarkers {
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = includePinsAndMarkers
-        ? @"解锁全部地图、图钉和标记？"
-        : @"解锁全部区域地图？";
+        ? SSL(@"解锁全部地图、图钉和标记？", @"Unlock all maps, pins, and markers?")
+        : SSL(@"解锁全部区域地图？", @"Unlock all area maps?");
     alert.informativeText = includePinsAndMarkers
-        ? @"会提前显示全部区域和后期地图内容，并获得全部图钉类别与彩色标记。不会更改任务或传送点。"
-        : @"会提前显示全部 28 个区域（包括后期区域），但不会获得图钉类别，也不会更改任务或传送点。";
-    [alert addButtonWithTitle:@"填入预设"];
-    [alert addButtonWithTitle:@"取消"];
+        ? SSL(@"会提前显示全部区域和后期地图内容，并获得全部图钉类别与彩色标记。不会更改任务或传送点。",
+              @"This reveals every area and late-game map, plus all pin categories and colored markers. Quests and respawn points are unchanged.")
+        : SSL(@"会提前显示全部 28 个区域（包括后期区域），但不会获得图钉类别，也不会更改任务或传送点。",
+              @"This reveals all 28 areas, including late-game areas, without granting pin categories or changing quests and respawn points.");
+    [alert addButtonWithTitle:SSL(@"填入预设", @"Prepare Preset")];
+    [alert addButtonWithTitle:SSL(@"取消", @"Cancel")];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
 
     NSError *error = nil;
@@ -1843,8 +2104,10 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     self.document = document;
     self.jsonView.string = json;
     self.statusLabel.stringValue = includePinsAndMarkers
-        ? @"已填入全地图、图钉与标记预设；点击“写入修改”后才会保存。"
-        : @"已填入全区域地图预设；点击“写入修改”后才会保存。";
+        ? SSL(@"已填入全地图、图钉与标记预设；点击“写入修改”后才会保存。",
+              @"Full map, pin, and marker preset prepared; click “Write Changes” to save.")
+        : SSL(@"已填入全区域地图预设；点击“写入修改”后才会保存。",
+              @"All-area map preset prepared; click “Write Changes” to save.");
 }
 
 - (void)formatJSON:(id)sender {
@@ -1853,7 +2116,8 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
     NSString *formatted = dictionary ? [SSSaveCodec prettyJSONString:dictionary error:&error] : nil;
     if (!formatted) { [self showError:error]; return; }
     self.jsonView.string = formatted;
-    self.statusLabel.stringValue = @"高级 JSON 有效，已重新排版。";
+    self.statusLabel.stringValue = SSL(@"高级 JSON 有效，已重新排版。",
+                                        @"Advanced JSON is valid and has been reformatted.");
 }
 
 - (void)showInFinder:(id)sender {
@@ -1862,12 +2126,13 @@ static NSButton *SSButton(NSString *title, id target, SEL action) {
 
 - (void)showRunningError {
     [self showError:[NSError errorWithDomain:SSErrorDomain code:0 userInfo:@{
-        NSLocalizedDescriptionKey: @"检测到游戏仍在运行。请先完全退出游戏，防止游戏覆盖修改。"
+        NSLocalizedDescriptionKey: SSL(@"检测到游戏仍在运行。请先完全退出游戏，防止游戏覆盖修改。",
+                                        @"The game is still running. Quit it completely first so it cannot overwrite your changes.")
     }]];
 }
 
 - (void)showError:(NSError *)error {
-    self.statusLabel.stringValue = @"操作失败";
+    self.statusLabel.stringValue = SSL(@"操作失败", @"Operation failed");
     NSAlert *alert = [NSAlert alertWithError:error];
     [alert runModal];
 }
