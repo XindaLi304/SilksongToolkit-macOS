@@ -1,8 +1,17 @@
 #!/bin/sh
 set -eu
 
+ss_msg() {
+    if [ "${SILKSONG_TRAINER_LANGUAGE:-zh-Hans}" = "en" ]; then
+        printf '%s\n' "$2"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 if [ "$#" -ne 3 ]; then
-    echo "用法：install_damage_mod.sh GAME_ROOT PAYLOAD_ROOT MULTIPLIER" >&2
+    ss_msg "用法：install_damage_mod.sh GAME_ROOT PAYLOAD_ROOT MULTIPLIER" \
+           "Usage: install_damage_mod.sh GAME_ROOT PAYLOAD_ROOT MULTIPLIER" >&2
     exit 64
 fi
 
@@ -14,12 +23,13 @@ PLUGIN_DIR="$GAME_ROOT/BepInEx/plugins/SilksongTrainerDamage"
 CONFIG_FILE="$GAME_ROOT/BepInEx/config/stebars.silksong.double-damage.cfg"
 
 if [ ! -d "$GAME_APP" ]; then
-    echo "找不到游戏：$GAME_APP" >&2
+    ss_msg "找不到游戏：$GAME_APP" "Game not found: $GAME_APP" >&2
     exit 66
 fi
 if [ ! -f "$PAYLOAD_ROOT/BepInEx/core/BepInEx.dll" ] || \
    [ ! -f "$PAYLOAD_ROOT/BepInEx/plugins/SilksongTrainerDamage/DoubleDamage.dll" ]; then
-    echo "应用内的攻击增强资源不完整，请重新构建修改器。" >&2
+    ss_msg "应用内的攻击增强资源不完整，请重新构建修改器。" \
+           "The damage boost resources in the app are incomplete. Rebuild the toolkit." >&2
     exit 69
 fi
 if ! LC_ALL=C awk -v value="$MULTIPLIER" 'BEGIN {
@@ -27,7 +37,8 @@ if ! LC_ALL=C awk -v value="$MULTIPLIER" 'BEGIN {
     number = value + 0
     exit !(number >= 1 && number <= 100)
 }'; then
-    echo "攻击倍率必须是 1–100 之间的数字。" >&2
+    ss_msg "攻击倍率必须是 1–100 之间的数字。" \
+           "The damage multiplier must be a number from 1 to 100." >&2
     exit 65
 fi
 
@@ -54,7 +65,7 @@ rm -f "$PLUGIN_DIR/DoubleDamage.dll.silksongtrainer-disabled"
 printf '%s\n' \
     '[General]' \
     '' \
-    '## 角色造成的全部伤害倍率；1 为原版，2 为双倍。' \
+    '## Player damage multiplier; 1 is original damage, 2 is double damage.' \
     "PlayerDamageMultiplier = $MULTIPLIER" \
     > "$CONFIG_FILE"
 
@@ -67,4 +78,5 @@ printf '%s\n' \
 
 test -f "$PLUGIN_DIR/DoubleDamage.dll"
 grep -q "PlayerDamageMultiplier = $MULTIPLIER" "$CONFIG_FILE"
-echo "攻击增强已安装，伤害倍率为 ${MULTIPLIER} 倍。请使用“攻击增强启动游戏”。"
+ss_msg "攻击增强已安装，伤害倍率为 ${MULTIPLIER} 倍。请使用“攻击增强启动游戏”。" \
+       "Damage boost installed at ${MULTIPLIER}×. Use “Launch with Damage Boost”."

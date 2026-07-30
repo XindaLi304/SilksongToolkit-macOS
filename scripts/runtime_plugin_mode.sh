@@ -1,8 +1,17 @@
 #!/bin/sh
 set -eu
 
+ss_msg() {
+    if [ "${SILKSONG_TRAINER_LANGUAGE:-zh-Hans}" = "en" ]; then
+        printf '%s\n' "$2"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 if [ "$#" -ne 3 ]; then
-    echo "用法：runtime_plugin_mode.sh GAME_ROOT MODE prepare|restore" >&2
+    ss_msg "用法：runtime_plugin_mode.sh GAME_ROOT MODE prepare|restore" \
+           "Usage: runtime_plugin_mode.sh GAME_ROOT MODE prepare|restore" >&2
     exit 64
 fi
 
@@ -49,14 +58,15 @@ if [ "$ACTION" = "restore" ]; then
     exit 0
 fi
 if [ "$ACTION" != "prepare" ]; then
-    echo "未知的插件切换操作：$ACTION" >&2
+    ss_msg "未知的插件切换操作：$ACTION" \
+           "Unknown plugin-switch action: $ACTION" >&2
     exit 64
 fi
 
 case "$MODE" in
     flight)
         if [ ! -f "$FLIGHT_PLUGIN" ] || [ ! -f "$FLIGHT_DEPENDENCY" ]; then
-            echo "飞行模块尚未安装。" >&2
+            ss_msg "飞行模块尚未安装。" "The flight module is not installed." >&2
             exit 66
         fi
         if [ -f "$FLIGHT_CONFIG" ]; then
@@ -81,7 +91,7 @@ case "$MODE" in
         ;;
     damage)
         if [ ! -f "$DAMAGE_PLUGIN" ]; then
-            echo "攻击增强模块尚未安装。" >&2
+            ss_msg "攻击增强模块尚未安装。" "The damage boost module is not installed." >&2
             exit 66
         fi
         disable_one "$FLIGHT_PLUGIN"
@@ -91,7 +101,7 @@ case "$MODE" in
         ;;
     boss)
         if [ ! -f "$BOSS_RUNTIME" ] || [ ! -f "$BOSS_BRIDGE" ]; then
-            echo "Boss 训练模块尚未安装。" >&2
+            ss_msg "Boss 训练模块尚未安装。" "The Boss practice module is not installed." >&2
             exit 66
         fi
         disable_one "$FLIGHT_PLUGIN"
@@ -99,7 +109,7 @@ case "$MODE" in
         disable_one "$DAMAGE_PLUGIN"
         ;;
     *)
-        echo "未知的运行模式：$MODE" >&2
+        ss_msg "未知的运行模式：$MODE" "Unknown runtime mode: $MODE" >&2
         exit 64
         ;;
 esac

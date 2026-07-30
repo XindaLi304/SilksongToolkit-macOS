@@ -4,6 +4,19 @@
 
 NSString * const SSErrorDomain = @"local.xindali.silksong-trainer";
 NSString * const SSBackupDirectoryName = @"SilksongTrainerBackups";
+static BOOL SSUseEnglishLanguage = NO;
+
+void SSSetEnglishLanguage(BOOL useEnglish) {
+    SSUseEnglishLanguage = useEnglish;
+}
+
+BOOL SSIsEnglishLanguage(void) {
+    return SSUseEnglishLanguage;
+}
+
+NSString *SSL(NSString *simplifiedChinese, NSString *english) {
+    return SSUseEnglishLanguage ? english : simplifiedChinese;
+}
 
 static const uint8_t kBinaryFormatterHeader[] = {
     0, 1, 0, 0, 0, 255, 255, 255, 255, 1, 0,
@@ -95,7 +108,10 @@ static NSData * _Nullable SSCrypt(NSData *input, CCOperation operation, NSError 
                                      &moved);
     if (status != kCCSuccess) {
         if (error) *error = SSError(SSErrorCryptography,
-                                    [NSString stringWithFormat:@"AES 操作失败（CommonCrypto 状态 %d）。", status]);
+                                    [NSString stringWithFormat:
+                                        SSL(@"AES 操作失败（CommonCrypto 状态 %d）。",
+                                            @"AES operation failed (CommonCrypto status %d)."),
+                                        status]);
         return nil;
     }
     output.length = moved;
@@ -107,18 +123,21 @@ static NSData * _Nullable SSCrypt(NSData *input, CCOperation operation, NSError 
 + (NSMutableDictionary *)decodeSaveData:(NSData *)data error:(NSError **)error {
     const NSUInteger headerLength = sizeof(kBinaryFormatterHeader);
     if (data.length <= headerLength + 2) {
-        if (error) *error = SSError(SSErrorInvalidFile, @"存档文件太短。");
+        if (error) *error = SSError(SSErrorInvalidFile,
+                                    SSL(@"存档文件太短。", @"The save file is too short."));
         return nil;
     }
     if (memcmp(data.bytes, kBinaryFormatterHeader, headerLength) != 0) {
         if (error) *error = SSError(SSErrorInvalidHeader,
-                                    @"不是受支持的 Silksong 存档（BinaryFormatter 头不匹配）。");
+                                    SSL(@"不是受支持的 Silksong 存档（BinaryFormatter 头不匹配）。",
+                                        @"This is not a supported Silksong save (BinaryFormatter header mismatch)."));
         return nil;
     }
 
     const uint8_t *bytes = data.bytes;
     if (bytes[data.length - 1] != 11) {
-        if (error) *error = SSError(SSErrorInvalidTrailer, @"存档结尾标记损坏。");
+        if (error) *error = SSError(SSErrorInvalidTrailer,
+                                    SSL(@"存档结尾标记损坏。", @"The save trailer is damaged."));
         return nil;
     }
 
@@ -137,14 +156,17 @@ static NSData * _Nullable SSCrypt(NSData *input, CCOperation operation, NSError 
         shift += 7;
     }
     if (!finished) {
-        if (error) *error = SSError(SSErrorInvalidLength, @"存档长度前缀损坏。");
+        if (error) *error = SSError(SSErrorInvalidLength,
+                                    SSL(@"存档长度前缀损坏。", @"The save length prefix is damaged."));
         return nil;
     }
 
     NSUInteger actualLength = data.length - 1 - offset;
     if (actualLength != declaredLength) {
         if (error) *error = SSError(SSErrorInvalidLength,
-                                    [NSString stringWithFormat:@"存档长度不一致（声明 %lu，实际 %lu）。",
+                                    [NSString stringWithFormat:
+                                     SSL(@"存档长度不一致（声明 %lu，实际 %lu）。",
+                                         @"Save length mismatch (declared %lu, actual %lu)."),
                                      (unsigned long)declaredLength, (unsigned long)actualLength]);
         return nil;
     }
@@ -152,7 +174,8 @@ static NSData * _Nullable SSCrypt(NSData *input, CCOperation operation, NSError 
     NSData *base64 = [data subdataWithRange:NSMakeRange(offset, actualLength)];
     NSData *encrypted = [[NSData alloc] initWithBase64EncodedData:base64 options:0];
     if (!encrypted) {
-        if (error) *error = SSError(SSErrorInvalidBase64, @"存档中的 Base64 数据无效。");
+        if (error) *error = SSError(SSErrorInvalidBase64,
+                                    SSL(@"存档中的 Base64 数据无效。", @"The save contains invalid Base64 data."));
         return nil;
     }
 
@@ -163,7 +186,11 @@ static NSData * _Nullable SSCrypt(NSData *input, CCOperation operation, NSError 
                                                  options:NSJSONReadingMutableContainers
                                                    error:error];
     if (![object isKindOfClass:[NSMutableDictionary class]]) {
-        if (error && !*error) *error = SSError(SSErrorInvalidJSON, @"解密后的存档不是有效 JSON 对象。");
+        if (error && !*error) {
+            *error = SSError(SSErrorInvalidJSON,
+                             SSL(@"解密后的存档不是有效 JSON 对象。",
+                                 @"The decrypted save is not a valid JSON object."));
+        }
         return nil;
     }
     return object;
@@ -171,7 +198,9 @@ static NSData * _Nullable SSCrypt(NSData *input, CCOperation operation, NSError 
 
 + (NSData *)encodeSaveDictionary:(NSDictionary *)dictionary error:(NSError **)error {
     if (![NSJSONSerialization isValidJSONObject:dictionary]) {
-        if (error) *error = SSError(SSErrorInvalidJSON, @"要写入的内容不是有效 JSON 对象。");
+        if (error) *error = SSError(SSErrorInvalidJSON,
+                                    SSL(@"要写入的内容不是有效 JSON 对象。",
+                                        @"The content to write is not a valid JSON object."));
         return nil;
     }
     NSData *json = [NSJSONSerialization dataWithJSONObject:dictionary options:0 error:error];
@@ -208,7 +237,11 @@ static NSData * _Nullable SSCrypt(NSData *input, CCOperation operation, NSError 
                                                        options:NSJSONReadingMutableContainers
                                                          error:error] : nil;
     if (![object isKindOfClass:[NSMutableDictionary class]]) {
-        if (error && !*error) *error = SSError(SSErrorInvalidJSON, @"高级编辑器中的内容不是有效 JSON 对象。");
+        if (error && !*error) {
+            *error = SSError(SSErrorInvalidJSON,
+                             SSL(@"高级编辑器中的内容不是有效 JSON 对象。",
+                                 @"The advanced editor does not contain a valid JSON object."));
+        }
         return nil;
     }
     return object;
@@ -275,12 +308,16 @@ static NSArray<NSURL *> *SSCandidateRoots(void) {
                 if (!match || [seenFiles containsObject:file.path]) continue;
                 [seenFiles addObject:file.path];
                 NSInteger slot = [[name substringWithRange:[match rangeAtIndex:1]] integerValue];
-                NSString *account = [directory isEqual:root] ? @"本地" : directory.lastPathComponent;
+                NSString *account = [directory isEqual:root]
+                    ? SSL(@"本地", @"Local")
+                    : directory.lastPathComponent;
                 [slots addObject:@{
                     @"url": file,
                     @"slot": @(slot),
                     @"account": account,
-                    @"displayName": [NSString stringWithFormat:@"存档 %ld · 账户 %@", (long)slot, account]
+                    @"displayName": [NSString stringWithFormat:
+                        SSL(@"存档 %ld · 账户 %@", @"Save %ld · Account %@"),
+                        (long)slot, account]
                 }];
             }
         }
@@ -292,7 +329,9 @@ static NSArray<NSURL *> *SSCandidateRoots(void) {
         return [left[@"slot"] compare:right[@"slot"]];
     }];
     if (slots.count == 0 && error) {
-        *error = SSError(SSErrorNoSaves, @"没有找到 Silksong 存档。请至少在游戏里创建一次存档。");
+        *error = SSError(SSErrorNoSaves,
+                         SSL(@"没有找到 Silksong 存档。请至少在游戏里创建一次存档。",
+                             @"No Silksong save was found. Create at least one save in the game first."));
     }
     return slots;
 }
@@ -311,7 +350,10 @@ static NSArray<NSURL *> *SSCandidateRoots(void) {
 
     NSMutableDictionary *preflight = [SSSaveCodec decodeSaveData:encoded error:error];
     if (!preflight || !SSJSONEquivalent(preflight, dictionary)) {
-        if (error && !*error) *error = SSError(SSErrorVerification, @"写入前回读校验失败。");
+        if (error && !*error) {
+            *error = SSError(SSErrorVerification,
+                             SSL(@"写入前回读校验失败。", @"Pre-write read-back verification failed."));
+        }
         return nil;
     }
 
@@ -351,8 +393,11 @@ static NSArray<NSURL *> *SSCandidateRoots(void) {
     if (!verified || !SSJSONEquivalent(verified, dictionary)) {
         [manager removeItemAtURL:saveURL error:nil];
         [manager copyItemAtURL:backupURL toURL:saveURL error:nil];
-        if (error && !*error) *error = SSError(SSErrorVerification,
-                                               @"写入后回读校验失败，已恢复原存档。");
+        if (error && !*error) {
+            *error = SSError(SSErrorVerification,
+                             SSL(@"写入后回读校验失败，已恢复原存档。",
+                                 @"Post-write read-back verification failed; the original save was restored."));
+        }
         return nil;
     }
 
@@ -415,7 +460,8 @@ NSInteger SSIntegerField(NSDictionary *document, NSString *key, NSInteger fallba
 BOOL SSSetIntegerField(NSMutableDictionary *document, NSString *key, NSInteger value, NSError **error) {
     NSMutableDictionary *playerData = document[@"playerData"];
     if (![playerData isKindOfClass:[NSMutableDictionary class]]) {
-        if (error) *error = SSError(SSErrorInvalidPlayerData, @"存档缺少 playerData 对象。");
+        if (error) *error = SSError(SSErrorInvalidPlayerData,
+                                    SSL(@"存档缺少 playerData 对象。", @"The save is missing the playerData object."));
         return NO;
     }
     playerData[key] = @(value);
@@ -433,14 +479,18 @@ BOOL SSBooleanField(NSDictionary *document, NSString *key, BOOL fallback) {
 BOOL SSSetBooleanField(NSMutableDictionary *document, NSString *key, BOOL value, NSError **error) {
     NSMutableDictionary *playerData = document[@"playerData"];
     if (![playerData isKindOfClass:[NSMutableDictionary class]]) {
-        if (error) *error = SSError(SSErrorInvalidPlayerData, @"存档缺少 playerData 对象。");
+        if (error) *error = SSError(SSErrorInvalidPlayerData,
+                                    SSL(@"存档缺少 playerData 对象。", @"The save is missing the playerData object."));
         return NO;
     }
     id existing = playerData[key];
     if (![existing isKindOfClass:[NSNumber class]] ||
         CFGetTypeID((__bridge CFTypeRef)existing) != CFBooleanGetTypeID()) {
         if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                    [NSString stringWithFormat:@"布尔字段 %@ 不存在或不是布尔值。", key]);
+                                    [NSString stringWithFormat:
+                                        SSL(@"布尔字段 %@ 不存在或不是布尔值。",
+                                            @"Boolean field %@ is missing or is not a Boolean."),
+                                        key]);
         return NO;
     }
     playerData[key] = @(value);
@@ -499,7 +549,8 @@ BOOL SSUnlockAllMaps(NSMutableDictionary *document, BOOL includePinsAndMarkers, 
 
     NSMutableDictionary *playerData = document[@"playerData"];
     if (![playerData isKindOfClass:[NSMutableDictionary class]]) {
-        if (error) *error = SSError(SSErrorInvalidPlayerData, @"存档缺少 playerData 对象。");
+        if (error) *error = SSError(SSErrorInvalidPlayerData,
+                                    SSL(@"存档缺少 playerData 对象。", @"The save is missing the playerData object."));
         return NO;
     }
 
@@ -510,7 +561,10 @@ BOOL SSUnlockAllMaps(NSMutableDictionary *document, BOOL includePinsAndMarkers, 
         if (![existing isKindOfClass:[NSNumber class]] ||
             CFGetTypeID((__bridge CFTypeRef)existing) != CFBooleanGetTypeID()) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"地图字段 %@ 不存在或不是布尔值。", field]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"地图字段 %@ 不存在或不是布尔值。",
+                                                @"Map field %@ is missing or is not a Boolean."),
+                                            field]);
             return NO;
         }
     }
@@ -530,37 +584,37 @@ NSArray<NSDictionary *> *SSSafeTeleportDestinations(void) {
         // Every scene below contains an exact RestBench GameObject. mapZone and
         // extraRestZone come from that scene's SceneManager in the local build.
         destinations = @[
-            @{@"id": @"bonetown", @"title": @"骸骨底镇（Bone Bottom）", @"scene": @"Bonetown", @"mapZone": @12, @"extraRestZone": @0},
-            @{@"id": @"ruined_chapel", @"title": @"废弃教堂（古之心交付）", @"scene": @"Bone_East_10_Room", @"mapZone": @16, @"extraRestZone": @0},
-            @{@"id": @"bone_depths", @"title": @"骸骨洞窟", @"scene": @"Bone_01c", @"mapZone": @2, @"extraRestZone": @0},
-            @{@"id": @"bone_east", @"title": @"猎者小径东部", @"scene": @"Bone_East_15", @"mapZone": @16, @"extraRestZone": @0},
-            @{@"id": @"belltown", @"title": @"钟心镇（Bellhart）", @"scene": @"Belltown", @"mapZone": @10, @"extraRestZone": @0},
-            @{@"id": @"grand_bellway", @"title": @"大钟道", @"scene": @"Bellway_03", @"mapZone": @16, @"extraRestZone": @0},
-            @{@"id": @"song_enclave", @"title": @"圣歌盟地", @"scene": @"Song_Enclave", @"mapZone": @6, @"extraRestZone": @11},
-            @{@"id": @"song_tower", @"title": @"圣堡高处", @"scene": @"Song_18", @"mapZone": @6, @"extraRestZone": @0},
-            @{@"id": @"shellwood", @"title": @"甲木林", @"scene": @"Shellwood_08c", @"mapZone": @4, @"extraRestZone": @0},
-            @{@"id": @"greymoor", @"title": @"灰沼", @"scene": @"Greymoor_08", @"mapZone": @3, @"extraRestZone": @0},
-            @{@"id": @"cogworks", @"title": @"机枢工坊", @"scene": @"Cog_Bench", @"mapZone": @23, @"extraRestZone": @0},
-            @{@"id": @"coral", @"title": @"珊瑚区", @"scene": @"Coral_02", @"mapZone": @32, @"extraRestZone": @0},
-            @{@"id": @"judge_arena", @"title": @"裁决者竞技场", @"scene": @"Coral_Judge_Arena", @"mapZone": @32, @"extraRestZone": @4},
-            @{@"id": @"coral_tower", @"title": @"珊瑚塔", @"scene": @"Coral_Tower_01", @"mapZone": @32, @"extraRestZone": @13},
-            @{@"id": @"far_fields", @"title": @"远野／猎手区域", @"scene": @"Ant_17", @"mapZone": @11, @"extraRestZone": @0},
-            @{@"id": @"mount_fay", @"title": @"费山", @"scene": @"Peak_02", @"mapZone": @24, @"extraRestZone": @0},
-            @{@"id": @"moss_grotto", @"title": @"苔藓洞窟", @"scene": @"Tut_04", @"mapZone": @12, @"extraRestZone": @0},
-            @{@"id": @"weavenest", @"title": @"织巢阿特拉", @"scene": @"Weave_07", @"mapZone": @17, @"extraRestZone": @0},
-            @{@"id": @"shadow", @"title": @"低语穹窿", @"scene": @"Shadow_18", @"mapZone": @36, @"extraRestZone": @0},
-            @{@"id": @"dust", @"title": @"沙噬虫道", @"scene": @"Dust_10", @"mapZone": @9, @"extraRestZone": @0},
-            @{@"id": @"slab", @"title": @"石牢", @"scene": @"Slab_16", @"mapZone": @7, @"extraRestZone": @0},
-            @{@"id": @"wisp", @"title": @"罪途", @"scene": @"Wisp_04", @"mapZone": @35, @"extraRestZone": @0},
-            @{@"id": @"dock", @"title": @"深坞", @"scene": @"Dock_10", @"mapZone": @15, @"extraRestZone": @0},
-            @{@"id": @"hang", @"title": @"圣堡中枢", @"scene": @"Hang_06b", @"mapZone": @27, @"extraRestZone": @0},
-            @{@"id": @"library", @"title": @"圣堡图书馆", @"scene": @"Library_10", @"mapZone": @20, @"extraRestZone": @0},
-            @{@"id": @"ward", @"title": @"白愈厅", @"scene": @"Ward_01", @"mapZone": @26, @"extraRestZone": @0},
-            @{@"id": @"clover", @"title": @"四叶草庭", @"scene": @"Clover_20", @"mapZone": @21, @"extraRestZone": @0},
-            @{@"id": @"crawl", @"title": @"腐殖渠", @"scene": @"Crawl_08", @"mapZone": @34, @"extraRestZone": @0},
-            @{@"id": @"pinstress", @"title": @"针姬居所", @"scene": @"Room_Pinstress", @"mapZone": @32, @"extraRestZone": @1},
-            @{@"id": @"cradle", @"title": @"摇篮挑战区", @"scene": @"Cradle_Destroyed_Challenge_Bench", @"mapZone": @29, @"extraRestZone": @19},
-            @{@"id": @"abyss", @"title": @"深渊", @"scene": @"Abyss_12", @"mapZone": @37, @"extraRestZone": @0}
+            @{@"id": @"bonetown", @"title": @"骸骨底镇（Bone Bottom）", @"titleEN": @"Bone Bottom", @"scene": @"Bonetown", @"mapZone": @12, @"extraRestZone": @0},
+            @{@"id": @"ruined_chapel", @"title": @"废弃教堂（古之心交付）", @"titleEN": @"Ruined Chapel (Ancient Heart delivery)", @"scene": @"Bone_East_10_Room", @"mapZone": @16, @"extraRestZone": @0},
+            @{@"id": @"bone_depths", @"title": @"骸骨洞窟", @"titleEN": @"The Marrow", @"scene": @"Bone_01c", @"mapZone": @2, @"extraRestZone": @0},
+            @{@"id": @"bone_east", @"title": @"猎者小径东部", @"titleEN": @"Hunter's March East", @"scene": @"Bone_East_15", @"mapZone": @16, @"extraRestZone": @0},
+            @{@"id": @"belltown", @"title": @"钟心镇（Bellhart）", @"titleEN": @"Bellhart", @"scene": @"Belltown", @"mapZone": @10, @"extraRestZone": @0},
+            @{@"id": @"grand_bellway", @"title": @"大钟道", @"titleEN": @"Grand Bellway", @"scene": @"Bellway_03", @"mapZone": @16, @"extraRestZone": @0},
+            @{@"id": @"song_enclave", @"title": @"圣歌盟地", @"titleEN": @"Songclave", @"scene": @"Song_Enclave", @"mapZone": @6, @"extraRestZone": @11},
+            @{@"id": @"song_tower", @"title": @"圣堡高处", @"titleEN": @"High Halls", @"scene": @"Song_18", @"mapZone": @6, @"extraRestZone": @0},
+            @{@"id": @"shellwood", @"title": @"甲木林", @"titleEN": @"Shellwood", @"scene": @"Shellwood_08c", @"mapZone": @4, @"extraRestZone": @0},
+            @{@"id": @"greymoor", @"title": @"灰沼", @"titleEN": @"Greymoor", @"scene": @"Greymoor_08", @"mapZone": @3, @"extraRestZone": @0},
+            @{@"id": @"cogworks", @"title": @"机枢工坊", @"titleEN": @"Cogwork Core", @"scene": @"Cog_Bench", @"mapZone": @23, @"extraRestZone": @0},
+            @{@"id": @"coral", @"title": @"珊瑚区", @"titleEN": @"Coral Area", @"scene": @"Coral_02", @"mapZone": @32, @"extraRestZone": @0},
+            @{@"id": @"judge_arena", @"title": @"裁决者竞技场", @"titleEN": @"Last Judge Arena", @"scene": @"Coral_Judge_Arena", @"mapZone": @32, @"extraRestZone": @4},
+            @{@"id": @"coral_tower", @"title": @"珊瑚塔", @"titleEN": @"Coral Tower", @"scene": @"Coral_Tower_01", @"mapZone": @32, @"extraRestZone": @13},
+            @{@"id": @"far_fields", @"title": @"远野／猎手区域", @"titleEN": @"Far Fields / Hunter Area", @"scene": @"Ant_17", @"mapZone": @11, @"extraRestZone": @0},
+            @{@"id": @"mount_fay", @"title": @"费山", @"titleEN": @"Mount Fay", @"scene": @"Peak_02", @"mapZone": @24, @"extraRestZone": @0},
+            @{@"id": @"moss_grotto", @"title": @"苔藓洞窟", @"titleEN": @"Moss Grotto", @"scene": @"Tut_04", @"mapZone": @12, @"extraRestZone": @0},
+            @{@"id": @"weavenest", @"title": @"织巢阿特拉", @"titleEN": @"Weavenest Atla", @"scene": @"Weave_07", @"mapZone": @17, @"extraRestZone": @0},
+            @{@"id": @"shadow", @"title": @"低语穹窿", @"titleEN": @"Whispering Vaults", @"scene": @"Shadow_18", @"mapZone": @36, @"extraRestZone": @0},
+            @{@"id": @"dust", @"title": @"沙噬虫道", @"titleEN": @"Sands of Karak", @"scene": @"Dust_10", @"mapZone": @9, @"extraRestZone": @0},
+            @{@"id": @"slab", @"title": @"石牢", @"titleEN": @"The Slab", @"scene": @"Slab_16", @"mapZone": @7, @"extraRestZone": @0},
+            @{@"id": @"wisp", @"title": @"罪途", @"titleEN": @"Wisp Thicket", @"scene": @"Wisp_04", @"mapZone": @35, @"extraRestZone": @0},
+            @{@"id": @"dock", @"title": @"深坞", @"titleEN": @"Deep Docks", @"scene": @"Dock_10", @"mapZone": @15, @"extraRestZone": @0},
+            @{@"id": @"hang", @"title": @"圣堡中枢", @"titleEN": @"The Citadel", @"scene": @"Hang_06b", @"mapZone": @27, @"extraRestZone": @0},
+            @{@"id": @"library", @"title": @"圣堡图书馆", @"titleEN": @"Citadel Library", @"scene": @"Library_10", @"mapZone": @20, @"extraRestZone": @0},
+            @{@"id": @"ward", @"title": @"白愈厅", @"titleEN": @"Whiteward", @"scene": @"Ward_01", @"mapZone": @26, @"extraRestZone": @0},
+            @{@"id": @"clover", @"title": @"四叶草庭", @"titleEN": @"Clover Garden", @"scene": @"Clover_20", @"mapZone": @21, @"extraRestZone": @0},
+            @{@"id": @"crawl", @"title": @"腐殖渠", @"titleEN": @"Bilewater", @"scene": @"Crawl_08", @"mapZone": @34, @"extraRestZone": @0},
+            @{@"id": @"pinstress", @"title": @"针姬居所", @"titleEN": @"Pinstress's Home", @"scene": @"Room_Pinstress", @"mapZone": @32, @"extraRestZone": @1},
+            @{@"id": @"cradle", @"title": @"摇篮挑战区", @"titleEN": @"Cradle Challenge Area", @"scene": @"Cradle_Destroyed_Challenge_Bench", @"mapZone": @29, @"extraRestZone": @19},
+            @{@"id": @"abyss", @"title": @"深渊", @"titleEN": @"The Abyss", @"scene": @"Abyss_12", @"mapZone": @37, @"extraRestZone": @0}
         ];
     });
     return destinations;
@@ -584,31 +638,41 @@ static BOOL SSSetRespawnLocation(NSMutableDictionary *document,
                                  NSError **error) {
     NSMutableDictionary *playerData = document[@"playerData"];
     if (![playerData isKindOfClass:[NSMutableDictionary class]]) {
-        if (error) *error = SSError(SSErrorInvalidPlayerData, @"存档缺少 playerData 对象。");
+        if (error) *error = SSError(SSErrorInvalidPlayerData,
+                                    SSL(@"存档缺少 playerData 对象。", @"The save is missing the playerData object."));
         return NO;
     }
     if (!scene.length || !marker.length ||
         ![mapZone isKindOfClass:[NSNumber class]] || SSIsJSONBoolean(mapZone) ||
         ![extraRestZone isKindOfClass:[NSNumber class]] || SSIsJSONBoolean(extraRestZone)) {
-        if (error) *error = SSError(SSErrorInvalidPlayerData, @"传送目标定义不完整。");
+        if (error) *error = SSError(SSErrorInvalidPlayerData,
+                                    SSL(@"传送目标定义不完整。", @"The teleport destination definition is incomplete."));
         return NO;
     }
     for (NSString *field in @[@"respawnScene", @"respawnMarkerName"]) {
         if (![playerData[field] isKindOfClass:[NSString class]]) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"传送字段 %@ 不存在或不是字符串。", field]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"传送字段 %@ 不存在或不是字符串。",
+                                                @"Teleport field %@ is missing or is not a string."),
+                                            field]);
             return NO;
         }
     }
     for (NSString *field in @[@"respawnType", @"mapZone", @"extraRestZone"]) {
         if (![playerData[field] isKindOfClass:[NSNumber class]] || SSIsJSONBoolean(playerData[field])) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"传送字段 %@ 不存在或不是数值。", field]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"传送字段 %@ 不存在或不是数值。",
+                                                @"Teleport field %@ is missing or is not numeric."),
+                                            field]);
             return NO;
         }
     }
     if (!SSIsJSONBoolean(playerData[@"atBench"])) {
-        if (error) *error = SSError(SSErrorInvalidPlayerData, @"传送字段 atBench 不存在或不是布尔值。");
+        if (error) *error = SSError(SSErrorInvalidPlayerData,
+                                    SSL(@"传送字段 atBench 不存在或不是布尔值。",
+                                        @"Teleport field atBench is missing or is not a Boolean."));
         return NO;
     }
 
@@ -628,7 +692,10 @@ BOOL SSTeleportToDestination(NSMutableDictionary *document,
                                                            destinationIdentifier);
     if (!destination) {
         if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                    [NSString stringWithFormat:@"未知的安全传送点：%@。", destinationIdentifier]);
+                                    [NSString stringWithFormat:
+                                        SSL(@"未知的安全传送点：%@。",
+                                            @"Unknown safe teleport destination: %@."),
+                                        destinationIdentifier]);
         return NO;
     }
     return SSSetRespawnLocation(document, destination[@"scene"], @"RestBench", 1,
@@ -646,13 +713,13 @@ NSArray<NSDictionary *> *SSBossPracticeDefinitions(void) {
             @{@"id": @"bell_beast", @"imageTitle": @"Bell Beast", @"title": @"钟兽（Bell Beast）", @"act": @1, @"destination": @"bone_depths", @"defeatField": @"defeatedBellBeast", @"runtimeBoss": @"Bell Beast"},
             @{@"id": @"fourth_chorus", @"imageTitle": @"Fourth Chorus", @"title": @"第四合唱团（Fourth Chorus）", @"act": @1, @"destination": @"cogworks", @"defeatField": @"cog7_automaton_defeated", @"runtimeBoss": @"Fourth Chorus"},
             @{@"id": @"great_conchflies", @"imageTitle": @"Great Conchflies", @"title": @"巨型甲螺蝇（Great Conchflies）", @"act": @1, @"destination": @"coral", @"defeatField": @"defeatedCoralDrillers", @"runtimeBoss": @"Double Conchfly"},
-            @{@"id": @"lace_docks", @"imageTitle": @"Lace", @"title": @"蕾丝 · 深坞（Lace）", @"act": @1, @"destination": @"bone_east", @"defeatField": @"defeatedLace1", @"runtimeBoss": @"Fire Lace"},
+            @{@"id": @"lace_docks", @"imageTitle": @"Lace", @"title": @"蕾丝 · 深坞（Lace）", @"titleEN": @"Lace · Deep Docks", @"act": @1, @"destination": @"bone_east", @"defeatField": @"defeatedLace1", @"runtimeBoss": @"Fire Lace"},
             @{@"id": @"last_judge", @"imageTitle": @"Last Judge", @"title": @"最后的裁决者（Last Judge）", @"act": @1, @"destination": @"judge_arena", @"defeatField": @"defeatedLastJudge", @"runtimeBoss": @"Last Judge"},
             @{@"id": @"moorwing", @"imageTitle": @"Moorwing", @"title": @"沼翼（Moorwing）", @"act": @1, @"destination": @"greymoor", @"defeatField": @"defeatedVampireGnatBoss", @"runtimeBoss": @"Moorwing"},
-            @{@"id": @"moss_mother_chapel", @"imageTitle": @"Moss Mother", @"title": @"苔藓之母 · 废弃教堂", @"act": @1, @"destination": @"moss_grotto", @"defeatField": @"defeatedMossMother", @"runtimeBoss": @"Moss Mother"},
-            @{@"id": @"moss_mother_atla", @"imageTitle": @"Moss Mother", @"title": @"苔藓之母 · 织巢阿特拉", @"act": @1, @"destination": @"weavenest", @"defeatField": @"defeatedMossMother", @"allowsCompletedNavigation": @YES, @"runtimeBoss": @"Moss Mother 2"},
+            @{@"id": @"moss_mother_chapel", @"imageTitle": @"Moss Mother", @"title": @"苔藓之母 · 废弃教堂", @"titleEN": @"Moss Mother · Ruined Chapel", @"act": @1, @"destination": @"moss_grotto", @"defeatField": @"defeatedMossMother", @"runtimeBoss": @"Moss Mother"},
+            @{@"id": @"moss_mother_atla", @"imageTitle": @"Moss Mother", @"title": @"苔藓之母 · 织巢阿特拉", @"titleEN": @"Moss Mother · Weavenest Atla", @"act": @1, @"destination": @"weavenest", @"defeatField": @"defeatedMossMother", @"allowsCompletedNavigation": @YES, @"runtimeBoss": @"Moss Mother 2"},
             @{@"id": @"phantom", @"imageTitle": @"Phantom", @"title": @"幻影（Phantom）", @"act": @1, @"destination": @"shadow", @"defeatField": @"defeatedPhantom", @"runtimeBoss": @"Phantom"},
-            @{@"id": @"beastfly_chapel", @"imageTitle": @"Savage Beastfly", @"title": @"野蛮兽蝇 · 教堂", @"act": @1, @"destination": @"ruined_chapel", @"defeatField": @"defeatedBoneFlyerGiantGolemScene", @"runtimeBoss": @"Savage Beastfly"},
+            @{@"id": @"beastfly_chapel", @"imageTitle": @"Savage Beastfly", @"title": @"野蛮兽蝇 · 教堂", @"titleEN": @"Savage Beastfly · Chapel", @"act": @1, @"destination": @"ruined_chapel", @"defeatField": @"defeatedBoneFlyerGiantGolemScene", @"runtimeBoss": @"Savage Beastfly"},
             @{@"id": @"sister_splinter", @"imageTitle": @"Sister Splinter", @"title": @"碎枝姐妹（Sister Splinter）", @"act": @1, @"destination": @"shellwood", @"defeatField": @"defeatedSplinterQueen", @"runtimeBoss": @"Sister Splinter"},
             @{@"id": @"skull_tyrant", @"imageTitle": @"Skull Tyrant", @"title": @"骷髅暴君（Skull Tyrant）", @"act": @1, @"destination": @"bonetown", @"defeatField": @"skullKingDefeated", @"runtimeBoss": @"Skull Tyrant"},
             @{@"id": @"widow", @"imageTitle": @"Widow", @"title": @"寡妇（Widow）", @"act": @1, @"destination": @"belltown", @"defeatField": @"spinnerDefeated", @"runtimeBoss": @"Widow"},
@@ -666,9 +733,9 @@ NSArray<NSDictionary *> *SSBossPracticeDefinitions(void) {
             @{@"id": @"garmond_zaza", @"imageTitle": @"Garmond and Zaza", @"title": @"加蒙德与扎扎", @"act": @2, @"destination": @"hang", @"runtimeBoss": @"Garmond and Zaza"},
             @{@"id": @"grand_mother_silk", @"imageTitle": @"Grand Mother Silk", @"title": @"丝之祖母（Grand Mother Silk）", @"act": @2, @"destination": @"song_tower", @"runtimeBoss": @"Grandmother"},
             @{@"id": @"groal", @"imageTitle": @"Groal", @"title": @"格罗尔（Groal）", @"act": @2, @"destination": @"shadow", @"defeatField": @"DefeatedSwampShaman", @"runtimeBoss": @"Groal"},
-            @{@"id": @"lace_cradle", @"imageTitle": @"Lace", @"title": @"蕾丝 · 摇篮", @"act": @2, @"destination": @"song_tower", @"defeatField": @"defeatedLaceTower", @"runtimeBoss": @"Flower Lace"},
+            @{@"id": @"lace_cradle", @"imageTitle": @"Lace", @"title": @"蕾丝 · 摇篮", @"titleEN": @"Lace · Cradle", @"act": @2, @"destination": @"song_tower", @"defeatField": @"defeatedLaceTower", @"runtimeBoss": @"Flower Lace"},
             @{@"id": @"raging_conchfly", @"imageTitle": @"Raging Conchfly", @"title": @"狂暴甲螺蝇", @"act": @2, @"destination": @"coral", @"defeatField": @"defeatedCoralDrillerSolo", @"runtimeBoss": @"Single Conchfly"},
-            @{@"id": @"beastfly_fields", @"imageTitle": @"Savage Beastfly", @"title": @"野蛮兽蝇 · 远野", @"act": @2, @"destination": @"far_fields", @"defeatField": @"defeatedBoneFlyerGiant", @"runtimeBoss": @"Savage Beastfly 2"},
+            @{@"id": @"beastfly_fields", @"imageTitle": @"Savage Beastfly", @"title": @"野蛮兽蝇 · 远野", @"titleEN": @"Savage Beastfly · Far Fields", @"act": @2, @"destination": @"far_fields", @"defeatField": @"defeatedBoneFlyerGiant", @"runtimeBoss": @"Savage Beastfly 2"},
             @{@"id": @"second_sentinel", @"imageTitle": @"Second Sentinel", @"title": @"第二守卫（Second Sentinel）", @"act": @2, @"destination": @"hang", @"defeatField": @"defeatedSongChevalierBoss", @"runtimeBoss": @"Second Sentinel"},
             @{@"id": @"shakra", @"imageTitle": @"Shakra", @"title": @"沙克拉（Shakra）", @"act": @2, @"destination": @"hang", @"runtimeBoss": @"Shakra"},
             @{@"id": @"summoned_saviour", @"imageTitle": @"Summoned Saviour", @"title": @"受召救主（Summoned Saviour）", @"act": @2, @"destination": @"ward", @"defeatField": @"wardBossDefeated"},
@@ -703,25 +770,33 @@ BOOL SSPrepareBossPractice(NSMutableDictionary *document,
     NSDictionary *definition = SSDefinitionWithIdentifier(SSBossPracticeDefinitions(), bossIdentifier);
     if (!definition) {
         if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                    [NSString stringWithFormat:@"未知的 Boss 练习项：%@。", bossIdentifier]);
+                                    [NSString stringWithFormat:
+                                        SSL(@"未知的 Boss 练习项：%@。",
+                                            @"Unknown Boss practice entry: %@."),
+                                        bossIdentifier]);
         return NO;
     }
     NSMutableDictionary *playerData = document[@"playerData"];
     if (![playerData isKindOfClass:[NSMutableDictionary class]]) {
-        if (error) *error = SSError(SSErrorInvalidPlayerData, @"存档缺少 playerData 对象。");
+        if (error) *error = SSError(SSErrorInvalidPlayerData,
+                                    SSL(@"存档缺少 playerData 对象。", @"The save is missing the playerData object."));
         return NO;
     }
     NSString *defeatField = definition[@"defeatField"];
     if (defeatField.length) {
         if (!SSIsJSONBoolean(playerData[defeatField])) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"Boss 状态字段 %@ 不存在或不是布尔值。", defeatField]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"Boss 状态字段 %@ 不存在或不是布尔值。",
+                                                @"Boss state field %@ is missing or is not a Boolean."),
+                                            defeatField]);
             return NO;
         }
         if ([playerData[defeatField] boolValue] &&
             ![definition[@"allowsCompletedNavigation"] boolValue]) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        @"所选 Boss 已被击败。工具不会单独翻转击败标记，以免破坏场景、奖励和任务链。");
+                                        SSL(@"所选 Boss 已被击败。工具不会单独翻转击败标记，以免破坏场景、奖励和任务链。",
+                                            @"The selected Boss has already been defeated. The toolkit will not flip the defeat flag alone because that can break scenes, rewards, and quest chains."));
             return NO;
         }
     }
@@ -811,7 +886,8 @@ static BOOL SSUnlockToolDefinitions(NSMutableDictionary *document,
         ? tools[@"savedData"] : nil;
     if (![savedData isKindOfClass:[NSMutableArray class]]) {
         if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                    @"存档缺少可编辑的 Tools.savedData 工具列表。");
+                                    SSL(@"存档缺少可编辑的 Tools.savedData 工具列表。",
+                                        @"The save is missing an editable Tools.savedData tool list."));
         return NO;
     }
     NSMutableSet<NSString *> *names = [NSMutableSet set];
@@ -825,20 +901,29 @@ static BOOL SSUnlockToolDefinitions(NSMutableDictionary *document,
         if (!name || ![names containsObject:name]) continue;
         if (entriesByName[name]) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"工具列表中出现重复记录：%@。", name]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"工具列表中出现重复记录：%@。",
+                                                @"The tool list contains a duplicate entry: %@."),
+                                            name]);
             return NO;
         }
         NSMutableDictionary *data = entry[@"Data"];
         if (![data isKindOfClass:[NSMutableDictionary class]] ||
             ![data[@"AmountLeft"] isKindOfClass:[NSNumber class]] || SSIsJSONBoolean(data[@"AmountLeft"])) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"工具 %@ 的数据结构不受支持。", name]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"工具 %@ 的数据结构不受支持。",
+                                                @"The data structure for tool %@ is unsupported."),
+                                            name]);
             return NO;
         }
         for (NSString *key in booleanKeys) {
             if (!SSIsJSONBoolean(data[key])) {
                 if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                            [NSString stringWithFormat:@"工具 %@ 缺少布尔字段 %@。", name, key]);
+                                            [NSString stringWithFormat:
+                                                SSL(@"工具 %@ 缺少布尔字段 %@。",
+                                                    @"Tool %@ is missing Boolean field %@."),
+                                                name, key]);
                 return NO;
             }
         }
@@ -886,7 +971,8 @@ BOOL SSUnlockAbilities(NSMutableDictionary *document,
     if (addedToolCount) *addedToolCount = 0;
     NSMutableDictionary *playerData = document[@"playerData"];
     if (![playerData isKindOfClass:[NSMutableDictionary class]]) {
-        if (error) *error = SSError(SSErrorInvalidPlayerData, @"存档缺少 playerData 对象。");
+        if (error) *error = SSError(SSErrorInvalidPlayerData,
+                                    SSL(@"存档缺少 playerData 对象。", @"The save is missing the playerData object."));
         return NO;
     }
     NSMutableArray<NSString *> *fields = [NSMutableArray arrayWithArray:SSTraversalAbilityFieldNames()];
@@ -894,7 +980,10 @@ BOOL SSUnlockAbilities(NSMutableDictionary *document,
     for (NSString *field in fields) {
         if (!SSIsJSONBoolean(playerData[field])) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"能力字段 %@ 不存在或不是布尔值。", field]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"能力字段 %@ 不存在或不是布尔值。",
+                                                @"Ability field %@ is missing or is not a Boolean."),
+                                            field]);
             return NO;
         }
     }
@@ -934,14 +1023,17 @@ BOOL SSSetCollectableAmount(NSMutableDictionary *document,
                             NSInteger amount,
                             NSError **error) {
     if (amount < 0 || amount > 9999) {
-        if (error) *error = SSError(SSErrorInvalidPlayerData, @"收集物数量必须在 0–9999 之间。");
+        if (error) *error = SSError(SSErrorInvalidPlayerData,
+                                    SSL(@"收集物数量必须在 0–9999 之间。",
+                                        @"Collectable amount must be between 0 and 9999."));
         return NO;
     }
     NSMutableArray *savedData = [document[@"playerData"][@"Collectables"][@"savedData"]
         isKindOfClass:[NSMutableArray class]] ? document[@"playerData"][@"Collectables"][@"savedData"] : nil;
     if (!savedData) {
         if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                    @"存档缺少可编辑的 Collectables.savedData 物品列表。");
+                                    SSL(@"存档缺少可编辑的 Collectables.savedData 物品列表。",
+                                        @"The save is missing an editable Collectables.savedData item list."));
         return NO;
     }
     NSDictionary<NSString *, NSString *> *collectedFlags = @{
@@ -953,7 +1045,9 @@ BOOL SSSetCollectableAmount(NSMutableDictionary *document,
     NSMutableDictionary *playerData = document[@"playerData"];
     if (collectedFlag && !SSIsJSONBoolean(playerData[collectedFlag])) {
         if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                    [NSString stringWithFormat:@"物品状态字段 %@ 不存在或不是布尔值。",
+                                    [NSString stringWithFormat:
+                                     SSL(@"物品状态字段 %@ 不存在或不是布尔值。",
+                                         @"Item state field %@ is missing or is not a Boolean."),
                                      collectedFlag]);
         return NO;
     }
@@ -964,7 +1058,10 @@ BOOL SSSetCollectableAmount(NSMutableDictionary *document,
         if (![entry[@"Name"] isEqualToString:collectableName]) continue;
         if (found) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"物品列表中出现重复记录：%@。", collectableName]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"物品列表中出现重复记录：%@。",
+                                                @"The item list contains a duplicate entry: %@."),
+                                            collectableName]);
             return NO;
         }
         NSMutableDictionary *data = entry[@"Data"];
@@ -973,7 +1070,10 @@ BOOL SSSetCollectableAmount(NSMutableDictionary *document,
             ![data[@"AmountWhileHidden"] isKindOfClass:[NSNumber class]] ||
             ![data[@"IsSeenMask"] isKindOfClass:[NSNumber class]]) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"物品 %@ 的数据结构不受支持。", collectableName]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"物品 %@ 的数据结构不受支持。",
+                                                @"The data structure for item %@ is unsupported."),
+                                            collectableName]);
             return NO;
         }
         found = entry;
@@ -1008,17 +1108,17 @@ NSArray<NSDictionary *> *SSCrestDefinitions(void) {
         // assets in the macOS 1.0.30000 crestitems bundle. Hunter upgrades
         // copy the preceding tier's saved slots, matching ToolCrest.Unlock().
         definitions = @[
-            @{@"name": @"Hunter", @"title": @"猎人纹章", @"slots": @[@YES, @YES, @YES, @YES, @NO, @NO, @NO]},
-            @{@"name": @"Hunter_v2", @"title": @"猎人纹章（二级）", @"previous": @"Hunter",
+            @{@"name": @"Hunter", @"title": @"猎人纹章", @"titleEN": @"Hunter Crest", @"slots": @[@YES, @YES, @YES, @YES, @NO, @NO, @NO]},
+            @{@"name": @"Hunter_v2", @"title": @"猎人纹章（二级）", @"titleEN": @"Hunter Crest (Level 2)", @"previous": @"Hunter",
               @"slots": @[@YES, @YES, @YES, @YES, @NO, @NO, @NO]},
-            @{@"name": @"Hunter_v3", @"title": @"猎人纹章（三级）", @"previous": @"Hunter_v2",
+            @{@"name": @"Hunter_v3", @"title": @"猎人纹章（三级）", @"titleEN": @"Hunter Crest (Level 3)", @"previous": @"Hunter_v2",
               @"slots": @[@YES, @YES, @YES, @YES, @NO, @NO, @NO]},
-            @{@"name": @"Reaper", @"title": @"收割者纹章", @"slots": @[@YES, @YES, @NO, @NO, @YES, @NO, @YES]},
-            @{@"name": @"Wanderer", @"title": @"漫游者纹章", @"slots": @[@YES, @YES, @NO, @NO, @NO, @YES, @YES]},
-            @{@"name": @"Warrior", @"title": @"野兽纹章", @"slots": @[@YES, @YES, @YES, @NO, @NO]},
-            @{@"name": @"Witch", @"title": @"女巫纹章", @"slots": @[@YES, @YES, @NO, @NO, @NO, @YES]},
-            @{@"name": @"Toolmaster", @"title": @"建筑师纹章", @"slots": @[@YES, @YES, @YES, @NO, @NO, @NO, @NO]},
-            @{@"name": @"Spell", @"title": @"萨满纹章", @"slots": @[@YES, @YES, @YES, @NO, @NO]}
+            @{@"name": @"Reaper", @"title": @"收割者纹章", @"titleEN": @"Reaper Crest", @"slots": @[@YES, @YES, @NO, @NO, @YES, @NO, @YES]},
+            @{@"name": @"Wanderer", @"title": @"漫游者纹章", @"titleEN": @"Wanderer Crest", @"slots": @[@YES, @YES, @NO, @NO, @NO, @YES, @YES]},
+            @{@"name": @"Warrior", @"title": @"野兽纹章", @"titleEN": @"Beast Crest", @"slots": @[@YES, @YES, @YES, @NO, @NO]},
+            @{@"name": @"Witch", @"title": @"女巫纹章", @"titleEN": @"Witch Crest", @"slots": @[@YES, @YES, @NO, @NO, @NO, @YES]},
+            @{@"name": @"Toolmaster", @"title": @"建筑师纹章", @"titleEN": @"Architect Crest", @"slots": @[@YES, @YES, @YES, @NO, @NO, @NO, @NO]},
+            @{@"name": @"Spell", @"title": @"萨满纹章", @"titleEN": @"Shaman Crest", @"slots": @[@YES, @YES, @YES, @NO, @NO]}
         ];
     });
     return definitions;
@@ -1062,13 +1162,17 @@ BOOL SSUnlockAllCrests(NSMutableDictionary *document,
         ? toolEquips[@"savedData"] : nil;
     if (![savedData isKindOfClass:[NSMutableArray class]]) {
         if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                    @"存档缺少可编辑的 ToolEquips.savedData 纹章列表。");
+                                    SSL(@"存档缺少可编辑的 ToolEquips.savedData 纹章列表。",
+                                        @"The save is missing an editable ToolEquips.savedData crest list."));
         return NO;
     }
     for (NSString *field in @[@"UnlockedExtraYellowSlot", @"UnlockedExtraBlueSlot"]) {
         if (!SSIsJSONBoolean(playerData[field])) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"蜕形纹章字段 %@ 不存在或不是布尔值。", field]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"蜕形纹章字段 %@ 不存在或不是布尔值。",
+                                                @"Architect crest field %@ is missing or is not a Boolean."),
+                                            field]);
             return NO;
         }
     }
@@ -1090,7 +1194,10 @@ BOOL SSUnlockAllCrests(NSMutableDictionary *document,
         if (!name || ![targetNames containsObject:name]) continue;
         if (entriesByName[name]) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"纹章列表中出现重复记录：%@。", name]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"纹章列表中出现重复记录：%@。",
+                                                @"The crest list contains a duplicate entry: %@."),
+                                            name]);
             return NO;
         }
         NSMutableDictionary *data = entry[@"Data"];
@@ -1101,7 +1208,10 @@ BOOL SSUnlockAllCrests(NSMutableDictionary *document,
             !SSIsJSONBoolean(data[@"DisplayNewIndicator"]) ||
             ![slots isKindOfClass:[NSMutableArray class]]) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                        [NSString stringWithFormat:@"纹章 %@ 的数据结构不受支持。", name]);
+                                        [NSString stringWithFormat:
+                                            SSL(@"纹章 %@ 的数据结构不受支持。",
+                                                @"The data structure for crest %@ is unsupported."),
+                                            name]);
             return NO;
         }
         for (id rawSlot in slots) {
@@ -1110,7 +1220,10 @@ BOOL SSUnlockAllCrests(NSMutableDictionary *document,
                 (rawSlot[@"EquippedTool"] &&
                  ![rawSlot[@"EquippedTool"] isKindOfClass:[NSString class]])) {
                 if (error) *error = SSError(SSErrorInvalidPlayerData,
-                                            [NSString stringWithFormat:@"纹章 %@ 的槽位数据不受支持。", name]);
+                                            [NSString stringWithFormat:
+                                                SSL(@"纹章 %@ 的槽位数据不受支持。",
+                                                    @"The slot data for crest %@ is unsupported."),
+                                                name]);
                 return NO;
             }
         }
@@ -1123,7 +1236,9 @@ BOOL SSUnlockAllCrests(NSMutableDictionary *document,
         if (slots.count != 0 && slots.count != expectedCount) {
             if (error) *error = SSError(SSErrorInvalidPlayerData,
                                         [NSString stringWithFormat:
-                                         @"纹章 %@ 的槽位数量与游戏 1.0.30000 不一致。", name]);
+                                         SSL(@"纹章 %@ 的槽位数量与游戏 1.0.30000 不一致。",
+                                             @"The slot count for crest %@ does not match game version 1.0.30000."),
+                                         name]);
             return NO;
         }
         entriesByName[name] = entry;

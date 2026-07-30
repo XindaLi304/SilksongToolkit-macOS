@@ -1,8 +1,17 @@
 #!/bin/sh
 set -eu
 
+ss_msg() {
+    if [ "${SILKSONG_TRAINER_LANGUAGE:-zh-Hans}" = "en" ]; then
+        printf '%s\n' "$2"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 if [ "$#" -ne 2 ]; then
-    echo "用法：install_flight_mod.sh GAME_ROOT PAYLOAD_ROOT" >&2
+    ss_msg "用法：install_flight_mod.sh GAME_ROOT PAYLOAD_ROOT" \
+           "Usage: install_flight_mod.sh GAME_ROOT PAYLOAD_ROOT" >&2
     exit 64
 fi
 
@@ -12,12 +21,13 @@ GAME_APP="$GAME_ROOT/Hollow Knight Silksong.app"
 PLUGIN_DIR="$GAME_ROOT/BepInEx/plugins/SilksongTrainerFlight"
 
 if [ ! -d "$GAME_APP" ]; then
-    echo "找不到游戏：$GAME_APP" >&2
+    ss_msg "找不到游戏：$GAME_APP" "Game not found: $GAME_APP" >&2
     exit 66
 fi
 if [ ! -f "$PAYLOAD_ROOT/BepInEx/core/BepInEx.dll" ] || \
    [ ! -f "$PAYLOAD_ROOT/BepInEx/plugins/SilksongTrainerFlight/HKS-NoClip.dll" ]; then
-    echo "应用内的飞行资源不完整，请重新构建修改器。" >&2
+    ss_msg "应用内的飞行资源不完整，请重新构建修改器。" \
+           "The flight resources in the app are incomplete. Rebuild the toolkit." >&2
     exit 69
 fi
 
@@ -77,4 +87,5 @@ printf '%s\n' \
 
 test -f "$PLUGIN_DIR/HKS-NoClip.dll"
 test -f "$PLUGIN_DIR/BepInExUtils.dll"
-echo "飞行模块已安装。手柄同时按住“上 + 跳跃”2 秒开启；请使用“飞行模式启动游戏”。"
+ss_msg "飞行模块已安装。手柄同时按住“上 + 跳跃”2 秒开启；请使用“飞行模式启动游戏”。" \
+       "Flight module installed. On a controller, hold Up + Jump for 2 seconds to enable it; use “Launch in Flight Mode”."

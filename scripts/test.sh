@@ -18,8 +18,17 @@ printf '%s\n' "$BOSS_LIST" | grep -q '^watcher_edge'
 /bin/sh -n "$ROOT_DIR/scripts/launch_flight_game.sh"
 /bin/sh -n "$ROOT_DIR/scripts/install_boss_practice_mod.sh"
 /bin/sh -n "$ROOT_DIR/scripts/runtime_plugin_mode.sh"
+/bin/sh -n "$ROOT_DIR/scripts/install_flight_mod.sh"
+/bin/sh -n "$ROOT_DIR/scripts/uninstall_flight_mod.sh"
+/bin/sh -n "$ROOT_DIR/scripts/install_damage_mod.sh"
+/bin/sh -n "$ROOT_DIR/scripts/uninstall_damage_mod.sh"
 test -f "$ROOT_DIR/dist/丝之歌修改器.app/Contents/Resources/使用说明.md"
+test -f "$ROOT_DIR/dist/丝之歌修改器.app/Contents/Resources/UserGuide.md"
 test -f "$ROOT_DIR/dist/丝之歌修改器.app/Contents/Resources/首次使用.txt"
+strings "$ROOT_DIR/dist/丝之歌修改器.app/Contents/MacOS/SilksongTrainerApp" | \
+    grep 'Silksong Toolkit' >/dev/null
+strings "$ROOT_DIR/dist/丝之歌修改器.app/Contents/MacOS/SilksongTrainerApp" | \
+    grep 'Resources & Exploration' >/dev/null
 
 FLIGHT_PAYLOAD="$ROOT_DIR/dist/丝之歌修改器.app/Contents/Resources/FlightPayload"
 FLIGHT_TOOLS="$ROOT_DIR/dist/丝之歌修改器.app/Contents/Resources/FlightTools"
@@ -32,11 +41,14 @@ test -f "$FLIGHT_PAYLOAD/BepInEx/plugins/SilksongTrainerFlight/HKS-NoClip.dll"
 test -f "$FLIGHT_PAYLOAD/BepInEx/plugins/SilksongTrainerFlight/BepInExUtils.dll"
 test -f "$FLIGHT_PAYLOAD/BepInEx/plugins/SilksongTrainerDamage/DoubleDamage.dll"
 test -s "$BOSS_BRIDGE"
-strings "$BOSS_BRIDGE" | grep -q '^1.1.0$'
+strings "$BOSS_BRIDGE" | grep -q '^1.2.0$'
 strings "$BOSS_BRIDGE" | grep -q '^OnGUI$'
 strings "$BOSS_BRIDGE" | grep -q '^MonitorContinuousSession$'
 strings "$BOSS_BRIDGE" | grep -q '^HandlePickerNavigation$'
 "$FLIGHT_TOOLS/install_flight_mod.sh" "$FLIGHT_TEST_ROOT" "$FLIGHT_PAYLOAD"
+ENGLISH_INSTALL_OUTPUT="$(SILKSONG_TRAINER_LANGUAGE=en \
+    "$FLIGHT_TOOLS/install_flight_mod.sh" "$FLIGHT_TEST_ROOT" "$FLIGHT_PAYLOAD")"
+printf '%s\n' "$ENGLISH_INSTALL_OUTPUT" | grep -q 'Flight module installed'
 test -f "$FLIGHT_TEST_ROOT/BepInEx/plugins/SilksongTrainerFlight/HKS-NoClip.dll"
 grep -q '^QuickToggleNoClipWaitTime = 2$' \
     "$FLIGHT_TEST_ROOT/BepInEx/config/io.github.ykysnk.HKS-NoClip.cfg"

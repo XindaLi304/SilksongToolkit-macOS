@@ -1,8 +1,17 @@
 #!/bin/sh
 set -eu
 
+ss_msg() {
+    if [ "${SILKSONG_TRAINER_LANGUAGE:-zh-Hans}" = "en" ]; then
+        printf '%s\n' "$2"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 if [ "$#" -ne 1 ]; then
-    echo "用法：uninstall_damage_mod.sh GAME_ROOT" >&2
+    ss_msg "用法：uninstall_damage_mod.sh GAME_ROOT" \
+           "Usage: uninstall_damage_mod.sh GAME_ROOT" >&2
     exit 64
 fi
 
@@ -21,4 +30,5 @@ if [ -f "$CONFIG_FILE" ]; then
         "$CONFIG_FILE"
 fi
 
-echo "攻击增强插件已关闭，攻击倍率已恢复为原版 1 倍；BepInEx 共享运行库已保留。"
+ss_msg "攻击增强插件已关闭，攻击倍率已恢复为原版 1 倍；BepInEx 共享运行库已保留。" \
+       "Damage boost disabled and the multiplier restored to the original 1×; the shared BepInEx runtime was retained."
