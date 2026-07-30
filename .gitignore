@@ -1,0 +1,15 @@
+/.build/
+/dist/
+/.DS_Store
+*.swp
+*.dat
+*.bak
+*.tmp
+*.download
+.env
+.env.*
+*.p12
+*.cer
+*.mobileprovision
+*.pem
+*.key
