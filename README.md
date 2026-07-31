@@ -1,6 +1,6 @@
 # SilksongToolkit-macOS（丝之歌修改器）
 
-这是一个可分发的原生 Cocoa Silksong 修改器，应用本体为 Universal 2，同时支持 Apple 芯片和 Intel Mac。存档格式、Boss 状态字段和场景映射已针对游戏版本 `1.0.30000` 验证，并提供独立 Boss 训练、飞行/穿墙与攻击倍率模式。
+这是一个可分发的原生 Cocoa Silksong 修改器，（做这个修改器的原因是在macos上用手柄玩丝之歌的时候太过于折磨，导致手指疼，没发现有现成的修改器，故进行开发）应用本体为 Universal 2，同时支持 Apple 芯片和 Intel Mac。存档格式、Boss 状态字段和场景映射已针对游戏版本 `1.0.30000` 验证，并提供独立 Boss 训练、飞行/穿墙与攻击倍率模式。
 
 [English user guide](Resources/UserGuide.md)
 
